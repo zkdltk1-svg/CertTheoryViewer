@@ -1,4 +1,4 @@
-const CACHE = 'theory-viewer-cache-v2';
+const CACHE = 'theory-viewer-cache-v3';
 const ASSETS = [
   './',
   './index.html',

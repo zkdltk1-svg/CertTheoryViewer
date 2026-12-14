@@ -69,9 +69,20 @@ def main():
             }""")
             result["checks"]["single_view"] = single_info
 
+            # Verify TOC sidebar is collapsed by default
+            result["checks"]["toc_collapsed_default"] = page.evaluate(
+                "() => document.getElementById('tocSidebar').classList.contains('collapsed')"
+            )
+
             # Test 세로맞춤 (fit-height) mode
             page.locator("#btnZoomFitHeight").click()
-            page.wait_for_function("() => document.querySelector('#btnZoomFitHeight').classList.contains('active') && document.querySelector('.page-frame img')?.complete", timeout=10000)
+            page.wait_for_function("""() => {
+                const btn = document.getElementById('btnZoomFitHeight');
+                const wrap = document.getElementById('stageWrap');
+                const frame = document.querySelector('.page-frame');
+                const img = frame && frame.querySelector('img');
+                return btn.classList.contains('active') && img && img.complete && frame.getBoundingClientRect().height <= wrap.clientHeight;
+            }""", timeout=10000)
             fit_h_info = page.evaluate("""() => {
                 const wrap = document.getElementById('stageWrap');
                 const frame = document.querySelector('.page-frame');
@@ -116,7 +127,40 @@ def main():
             page.wait_for_timeout(500)
             page.screenshot(path=str(WORK / "e2e_theory_reader.png"), full_page=False)
 
-            # Return to library and check progress & bookmark/note count persisted
+            # Close note drawer and verify responsive layout across iPad 12.9 & Galaxy Z Fold 7 viewports
+            page.locator("#btnCloseNote").click()
+            page.wait_for_timeout(150)
+            device_checks = {}
+            for dev_name, vw, vh, vmode, zbtn in [
+                ("ipad129_landscape", 1366, 1024, "double", "#btnZoomFitHeight"),
+                ("ipad129_portrait", 1024, 1366, "single", "#btnZoomFitHeight"),
+                ("fold7_unfolded", 840, 940, "double", "#btnZoomFit"),
+                ("fold7_cover", 390, 844, "single", "#btnZoomFit"),
+            ]:
+                page.set_viewport_size({"width": vw, "height": vh})
+                page.locator(f'[data-view="{vmode}"]').click()
+                page.locator(zbtn).click()
+                page.wait_for_timeout(250)
+                metrics = page.evaluate("""() => {
+                    const tb = document.getElementById('topbar');
+                    const ft = document.getElementById('readerFooter');
+                    const stage = document.getElementById('stageWrap');
+                    return {
+                        innerW: window.innerWidth,
+                        docScrollW: document.documentElement.scrollWidth,
+                        topbarScrollW: tb.scrollWidth,
+                        topbarH: Math.round(tb.getBoundingClientRect().height),
+                        footerScrollW: ft.scrollWidth,
+                        footerH: Math.round(ft.getBoundingClientRect().height),
+                        stageH: Math.round(stage.getBoundingClientRect().height),
+                    };
+                }""")
+                device_checks[dev_name] = metrics
+                page.screenshot(path=str(WORK / "qa" / f"resp_{dev_name}.png"), full_page=False)
+            result["checks"]["devices"] = device_checks
+
+            # Restore viewport and return to library
+            page.set_viewport_size({"width": 1366, "height": 860})
             page.locator("#btnHome").click()
             page.wait_for_function("() => document.querySelectorAll('.book-card').length === 4", timeout=10000)
             first_meta = page.locator(".book-card .book-meta").first.text_content()
@@ -134,6 +178,12 @@ def main():
     assert len(console_errors) == 0, f"Console errors: {console_errors}"
     assert len(page_errors) == 0, f"Page errors: {page_errors}"
     assert len(result["checks"]["card_titles"]) == 4
+    assert result["checks"]["toc_collapsed_default"] is True
+    for dev_name, m in result["checks"]["devices"].items():
+        assert m["docScrollW"] <= m["innerW"], f"{dev_name} doc overflow: {m}"
+        assert m["topbarScrollW"] <= m["innerW"], f"{dev_name} topbar overflow: {m}"
+        assert m["footerScrollW"] <= m["innerW"], f"{dev_name} footer overflow: {m}"
+        assert m["stageH"] >= 450, f"{dev_name} stage too cramped: {m}"
     assert result["checks"]["fit_height"]["frameH"] <= result["checks"]["fit_height"]["wrapH"]
     assert result["checks"]["scroll_last_page"]["totalFrames"] == 280
     assert result["checks"]["scroll_last_page"]["currentPage"] == "280"

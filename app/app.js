@@ -17,7 +17,39 @@ let loadedScrollMap = new Map(); // pageIdx -> { url, frame }
 let scrollBookId = null;
 let scrollRaf = 0;
 let savePageTimer = null;
+let noteSaveTimer = null;
+let notePageIdxDirty = null;
 let programmaticScrollTarget = null;
+let resizeTimer = null;
+
+async function flushPendingNoteSave() {
+  if (!curBook || !noteSaveTimer) return;
+  clearTimeout(noteSaveTimer);
+  noteSaveTimer = null;
+  const targetIdx = notePageIdxDirty !== null ? notePageIdxDirty : curPageIdx;
+  notePageIdxDirty = null;
+  const prev = curBookState.bookmarks[targetIdx] || { bookmarked: false, note: '' };
+  curBookState.bookmarks[targetIdx] = { ...prev, note: $('noteInput').value, updated: Date.now() };
+  await setState(db, `book:${curBook.id}`, curBookState);
+  $('noteSavedHint').textContent = '자동 저장됨';
+}
+
+function isOverlayLayout() {
+  return window.innerWidth <= 1180;
+}
+
+function syncDrawerBackdrop() {
+  const tocOpen = !$('tocSidebar').classList.contains('collapsed');
+  const noteOpen = !$('noteDrawer').hidden;
+  $('btnToggleToc').classList.toggle('active', tocOpen);
+  $('drawerBackdrop').hidden = !(isOverlayLayout() && (tocOpen || noteOpen));
+}
+
+function closeAllDrawers() {
+  $('tocSidebar').classList.add('collapsed');
+  $('noteDrawer').hidden = true;
+  syncDrawerBackdrop();
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -78,12 +110,15 @@ function currentTocEntry(book, pageIdx) {
 async function renderLibrary() {
   revokeUrls();
   curBook = null;
+  document.body.classList.remove('in-reader');
   $('libraryView').hidden = false;
   $('readerView').hidden = true;
   $('readerFooter').hidden = true;
   $('readerControls').hidden = true;
   $('btnHome').hidden = true;
   $('btnToggleToc').hidden = true;
+  document.querySelectorAll('.reader-only').forEach((el) => { el.hidden = true; });
+  closeAllDrawers();
   $('topTitle').textContent = '자격증 이론 뷰어';
 
   books = await listBooks(db);
@@ -145,17 +180,20 @@ async function openBook(book) {
   if (!curBookState.bookmarks) curBookState.bookmarks = {};
   curPageIdx = Math.max(0, Math.min(book.pages.length - 1, curBookState.lastPage || 0));
 
+  document.body.classList.add('in-reader');
   $('libraryView').hidden = true;
   $('readerView').hidden = false;
   $('readerFooter').hidden = false;
   $('readerControls').hidden = false;
   $('btnHome').hidden = false;
   $('btnToggleToc').hidden = false;
+  document.querySelectorAll('.reader-only').forEach((el) => { el.hidden = false; });
   $('topTitle').textContent = book.title;
   $('pageSlider').max = String(book.pages.length);
   $('pageNumInput').max = String(book.pages.length);
   $('pageTotalLabel').textContent = `/ ${book.pages.length}`;
-  $('noteDrawer').hidden = true;
+  // Default: TOC sidebar and note drawer always start closed
+  closeAllDrawers();
 
   syncViewButtons();
   renderSidebar();
@@ -183,7 +221,7 @@ function renderSidebar() {
       const btn = document.createElement('button');
       btn.className = `toc-item level-${item.level || 1}` + (activeToc === item ? ' active' : '');
       btn.innerHTML = `<span>${item.title}</span><span class="toc-pg">${item.page}쪽</span>`;
-      btn.onclick = () => goToPage(item.page - 1);
+      btn.onclick = () => { if (isOverlayLayout()) closeAllDrawers(); goToPage(item.page - 1); };
       tocEl.append(btn);
     }
   }
@@ -204,7 +242,7 @@ function renderSidebar() {
       btn.className = 'toc-item' + (it.idx === curPageIdx ? ' active' : '');
       const preview = (it.note || '').trim().slice(0, 28);
       btn.innerHTML = `<span>${it.bookmarked ? '★ ' : '✎ '}${it.idx + 1}쪽${preview ? ' · ' + preview : ''}</span>`;
-      btn.onclick = () => goToPage(it.idx);
+      btn.onclick = () => { if (isOverlayLayout()) closeAllDrawers(); goToPage(it.idx); };
       bmEl.append(btn);
     }
   }
@@ -212,14 +250,18 @@ function renderSidebar() {
 
 function computePageSize(pg) {
   const wrap = $('stageWrap');
-  const stageW = Math.max(320, wrap.clientWidth - 44);
-  const stageH = Math.max(320, wrap.clientHeight - 36);
+  const cs = getComputedStyle(wrap);
+  const padX = (parseFloat(cs.paddingLeft) || 12) + (parseFloat(cs.paddingRight) || 12);
+  const padY = (parseFloat(cs.paddingTop) || 12) + (parseFloat(cs.paddingBottom) || 12);
+  const gapPx = window.innerWidth <= 560 ? 6 : window.innerWidth <= 820 ? 8 : 12;
+  const stageW = Math.max(240, wrap.clientWidth - padX - 4);
+  const stageH = Math.max(240, wrap.clientHeight - padY - 4);
   const ar = (pg && pg.w && pg.h) ? (pg.w / pg.h) : (1450 / 2081);
 
   if (zoomMode === 'fit-height') {
     let h = stageH;
     let w = Math.round(h * ar);
-    const maxW = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : stageW;
+    const maxW = viewMode === 'double' ? Math.floor((stageW - gapPx) / 2) : stageW;
     if (w > maxW) {
       w = maxW;
       h = Math.round(w / ar);
@@ -228,11 +270,11 @@ function computePageSize(pg) {
   }
 
   if (zoomMode === 'fit') {
-    const w = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : Math.min(stageW, 960);
+    const w = viewMode === 'double' ? Math.floor((stageW - gapPx) / 2) : Math.min(stageW, 980);
     return { w: Math.max(120, w), h: Math.max(160, Math.round(w / ar)) };
   }
 
-  const baseW = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : Math.min(stageW, 920);
+  const baseW = viewMode === 'double' ? Math.floor((stageW - gapPx) / 2) : Math.min(stageW, 920);
   const w = Math.max(120, Math.round(baseW * (zoomPct / 100)));
   return { w, h: Math.max(160, Math.round(w / ar)) };
 }
@@ -449,10 +491,15 @@ function updateFooterAndNote() {
 
   const bm = curBookState.bookmarks[curPageIdx] || {};
   $('btnBookmark').classList.toggle('active', !!bm.bookmarked);
-  $('btnBookmark').textContent = bm.bookmarked ? '★ 북마크됨' : '☆ 북마크';
+  const bmIco = $('btnBookmark').querySelector('.btn-ico');
+  const bmLbl = $('btnBookmark').querySelector('.btn-lbl');
+  if (bmIco) bmIco.textContent = bm.bookmarked ? '★' : '☆';
+  if (bmLbl) bmLbl.textContent = bm.bookmarked ? ' 북마크됨' : ' 북마크';
   $('btnToggleNote').classList.toggle('active', !!(bm.note || '').trim());
   $('notePageTitle').textContent = `${curPageIdx + 1}쪽 메모`;
-  $('noteInput').value = bm.note || '';
+  if (document.activeElement !== $('noteInput') && !noteSaveTimer) {
+    $('noteInput').value = bm.note || '';
+  }
   renderSidebar();
 }
 
@@ -504,7 +551,19 @@ async function handleImportZips(files) {
 
 function bindEvents() {
   $('btnHome').onclick = () => renderLibrary();
-  $('btnToggleToc').onclick = () => { $('tocSidebar').classList.toggle('collapsed'); if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages(); };
+  $('btnToggleToc').onclick = () => {
+    const opening = $('tocSidebar').classList.contains('collapsed');
+    if (opening && isOverlayLayout()) $('noteDrawer').hidden = true;
+    $('tocSidebar').classList.toggle('collapsed');
+    syncDrawerBackdrop();
+    if (!isOverlayLayout() && (zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
+  };
+  $('btnCloseToc').onclick = () => {
+    $('tocSidebar').classList.add('collapsed');
+    syncDrawerBackdrop();
+    if (!isOverlayLayout() && (zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
+  };
+  $('drawerBackdrop').onclick = () => closeAllDrawers();
   $('btnDark').onclick = async () => {
     const isDark = document.body.classList.toggle('dark');
     $('btnDark').textContent = isDark ? '라이트' : '다크';
@@ -596,26 +655,71 @@ function bindEvents() {
   };
 
   $('btnToggleNote').onclick = () => {
-    $('noteDrawer').hidden = !$('noteDrawer').hidden;
-    if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
-    if (!$('noteDrawer').hidden) $('noteInput').focus();
+    const opening = $('noteDrawer').hidden;
+    if (opening && isOverlayLayout()) $('tocSidebar').classList.add('collapsed');
+    $('noteDrawer').hidden = !opening;
+    syncDrawerBackdrop();
+    if (!isOverlayLayout() && (zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
+    if (opening) $('noteInput').focus();
   };
-  $('btnCloseNote').onclick = () => { $('noteDrawer').hidden = true; if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages(); };
-  window.addEventListener('resize', () => { if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages(); });
+  $('btnCloseNote').onclick = async () => {
+    await flushPendingNoteSave();
+    $('noteDrawer').hidden = true;
+    syncDrawerBackdrop();
+    if (!isOverlayLayout() && (zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
+  };
 
-  let noteSaveTimer = null;
+  // Automatically re-fit on Fold 7 fold/unfold, iPad rotation, or Split View resize
+  const handleStageResize = () => {
+    syncDrawerBackdrop();
+    if (!curBook) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (curBook && (zoomMode === 'fit' || zoomMode === 'fit-height')) renderPages();
+    }, 90);
+  };
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(handleStageResize).observe($('stageWrap'));
+  } else {
+    window.addEventListener('resize', handleStageResize);
+  }
+
+  // Touch horizontal swipe for 1-page / 2-page modes (disabled when zoomed horizontally)
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchActive = false;
+  $('stageWrap').addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || viewMode === 'scroll') { touchActive = false; return; }
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+    touchActive = true;
+  }, { passive: true });
+  $('stageWrap').addEventListener('touchend', (e) => {
+    if (!touchActive || !curBook || viewMode === 'scroll') return;
+    touchActive = false;
+    const wrap = $('stageWrap');
+    if (wrap.scrollWidth > wrap.clientWidth + 8) return; // user is panning zoomed page
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStartX;
+    const dy = t.clientY - touchStartY;
+    if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+      const step = viewMode === 'double' ? 2 : 1;
+      if (dx < 0) goToPage(curPageIdx + step);
+      else goToPage(curPageIdx - step);
+    }
+  }, { passive: true });
+
   $('noteInput').oninput = () => {
     if (!curBook) return;
+    notePageIdxDirty = curPageIdx;
     clearTimeout(noteSaveTimer);
     $('noteSavedHint').textContent = '저장 중...';
     noteSaveTimer = setTimeout(async () => {
-      const prev = curBookState.bookmarks[curPageIdx] || { bookmarked: false, note: '' };
-      curBookState.bookmarks[curPageIdx] = { ...prev, note: $('noteInput').value, updated: Date.now() };
-      await setState(db, `book:${curBook.id}`, curBookState);
-      $('noteSavedHint').textContent = '자동 저장됨';
+      await flushPendingNoteSave();
       updateFooterAndNote();
     }, 350);
   };
+  $('noteInput').onblur = () => { flushPendingNoteSave(); };
   $('btnClearNote').onclick = async () => {
     if (!curBook) return;
     const prev = curBookState.bookmarks[curPageIdx] || { bookmarked: false, note: '' };
