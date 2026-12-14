@@ -7,10 +7,17 @@ let curBook = null;
 let curBookState = null; // { lastPage, bookmarks: { [idx]: { note, bookmarked, updated } } }
 let curPageIdx = 0;      // 0-based
 let viewMode = 'single'; // single | double | scroll
-let zoomMode = 'fit';    // fit | custom
+let zoomMode = 'fit';    // fit | fit-height | custom
 let zoomPct = 100;
 let activeUrls = [];
 let toastTimer = null;
+let renderGen = 0;
+let scrollObserver = null;
+let loadedScrollMap = new Map(); // pageIdx -> { url, frame }
+let scrollBookId = null;
+let scrollRaf = 0;
+let savePageTimer = null;
+let programmaticScrollTarget = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,6 +30,15 @@ function showToast(msg, ms = 2600) {
 }
 
 function revokeUrls() {
+  if (scrollObserver) {
+    scrollObserver.disconnect();
+    scrollObserver = null;
+  }
+  for (const entry of loadedScrollMap.values()) {
+    URL.revokeObjectURL(entry.url);
+  }
+  loadedScrollMap.clear();
+  scrollBookId = null;
   for (const u of activeUrls) URL.revokeObjectURL(u);
   activeUrls = [];
 }
@@ -150,7 +166,9 @@ function syncViewButtons() {
   document.querySelectorAll('[data-view]').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === viewMode);
   });
-  $('btnZoomFit').textContent = zoomMode === 'fit' ? '맞춤' : `${zoomPct}%`;
+  $('btnZoomFit').classList.toggle('active', zoomMode === 'fit');
+  $('btnZoomFit').textContent = zoomMode === 'custom' ? `${zoomPct}%` : '폭맞춤';
+  $('btnZoomFitHeight').classList.toggle('active', zoomMode === 'fit-height');
 }
 
 function renderSidebar() {
@@ -192,62 +210,226 @@ function renderSidebar() {
   }
 }
 
+function computePageSize(pg) {
+  const wrap = $('stageWrap');
+  const stageW = Math.max(320, wrap.clientWidth - 44);
+  const stageH = Math.max(320, wrap.clientHeight - 36);
+  const ar = (pg && pg.w && pg.h) ? (pg.w / pg.h) : (1450 / 2081);
+
+  if (zoomMode === 'fit-height') {
+    let h = stageH;
+    let w = Math.round(h * ar);
+    const maxW = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : stageW;
+    if (w > maxW) {
+      w = maxW;
+      h = Math.round(w / ar);
+    }
+    return { w: Math.max(120, w), h: Math.max(160, h) };
+  }
+
+  if (zoomMode === 'fit') {
+    const w = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : Math.min(stageW, 960);
+    return { w: Math.max(120, w), h: Math.max(160, Math.round(w / ar)) };
+  }
+
+  const baseW = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : Math.min(stageW, 920);
+  const w = Math.max(120, Math.round(baseW * (zoomPct / 100)));
+  return { w, h: Math.max(160, Math.round(w / ar)) };
+}
+
+function createPlaceholderFrame(pageIdx) {
+  const pg = curBook.pages[pageIdx];
+  const { w, h } = computePageSize(pg);
+  const frame = document.createElement('div');
+  frame.className = 'page-frame placeholder';
+  frame.dataset.pageIdx = String(pageIdx);
+  frame.style.width = `${w}px`;
+  frame.style.height = `${h}px`;
+
+  const tag = document.createElement('span');
+  tag.className = 'page-tag';
+  tag.textContent = pg.label ? `${pageIdx + 1}쪽 (${pg.label})` : `${pageIdx + 1}쪽`;
+  frame.append(tag);
+  return frame;
+}
+
 async function makePageFrame(pageIdx) {
   const pg = curBook.pages[pageIdx];
   const blob = await getPageBlob(db, curBook.id, pg.file);
   const url = URL.createObjectURL(blob);
   activeUrls.push(url);
 
-  const frame = document.createElement('div');
-  frame.className = 'page-frame';
-  frame.dataset.pageIdx = String(pageIdx);
+  const frame = createPlaceholderFrame(pageIdx);
+  frame.classList.remove('placeholder');
 
   const img = document.createElement('img');
   img.src = url;
   img.alt = `${curBook.title} ${pageIdx + 1}쪽`;
   img.decoding = 'async';
 
-  const stageW = Math.max(320, $('stageWrap').clientWidth - 44);
-  if (zoomMode === 'fit') {
-    const targetW = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : Math.min(stageW, 960);
-    img.style.width = `${targetW}px`;
-  } else {
-    const baseW = viewMode === 'double' ? Math.floor((stageW - 16) / 2) : Math.min(stageW, 920);
-    img.style.width = `${Math.round(baseW * (zoomPct / 100))}px`;
+  frame.prepend(img);
+  return frame;
+}
+
+async function loadScrollPage(pageIdx, gen) {
+  if (!curBook || gen !== renderGen || viewMode !== 'scroll') return;
+  if (pageIdx < 0 || pageIdx >= curBook.pages.length) return;
+  if (loadedScrollMap.has(pageIdx)) return;
+
+  const frame = $('pageStage').children[pageIdx];
+  if (!frame || frame.dataset.loading === '1') return;
+  frame.dataset.loading = '1';
+  try {
+    const pg = curBook.pages[pageIdx];
+    const blob = await getPageBlob(db, curBook.id, pg.file);
+    if (!blob || gen !== renderGen || viewMode !== 'scroll') return;
+    const url = URL.createObjectURL(blob);
+    loadedScrollMap.set(pageIdx, { url, frame });
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = `${curBook.title} ${pageIdx + 1}쪽`;
+    img.decoding = 'async';
+    frame.classList.remove('placeholder');
+    frame.prepend(img);
+  } finally {
+    if (frame) delete frame.dataset.loading;
+  }
+}
+
+function pruneScrollMemory(centerIdx) {
+  const keepRadius = 14;
+  for (const [idx, entry] of loadedScrollMap.entries()) {
+    if (Math.abs(idx - centerIdx) > keepRadius) {
+      const img = entry.frame.querySelector('img');
+      if (img) img.remove();
+      entry.frame.classList.add('placeholder');
+      URL.revokeObjectURL(entry.url);
+      loadedScrollMap.delete(idx);
+    }
+  }
+}
+
+function scrollToScrollFrame(idx) {
+  const stage = $('pageStage');
+  const frame = stage.children[idx];
+  if (!frame) return;
+  const targetTop = Math.max(0, frame.offsetTop - 8);
+  programmaticScrollTarget = targetTop;
+  $('stageWrap').scrollTop = targetTop;
+}
+
+function scheduleSaveLastPage(idx) {
+  if (!curBook) return;
+  curBookState.lastPage = idx;
+  clearTimeout(savePageTimer);
+  savePageTimer = setTimeout(() => {
+    if (curBook) setState(db, `book:${curBook.id}`, curBookState).catch(() => {});
+  }, 350);
+}
+
+function syncScrollCurrentPage() {
+  if (!curBook || viewMode !== 'scroll') return;
+  const wrap = $('stageWrap');
+  if (programmaticScrollTarget !== null) {
+    const isSame = Math.abs(wrap.scrollTop - programmaticScrollTarget) <= 4;
+    programmaticScrollTarget = null;
+    if (isSame) return;
+  }
+  const frames = $('pageStage').children;
+  if (!frames.length) return;
+
+  const probeY = wrap.scrollTop + Math.min(220, wrap.clientHeight * 0.25);
+  // Binary search for frame covering probeY
+  let lo = 0;
+  let hi = frames.length - 1;
+  let found = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const top = frames[mid].offsetTop;
+    const bottom = top + frames[mid].offsetHeight;
+    if (probeY < top) {
+      hi = mid - 1;
+    } else if (probeY > bottom) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      found = mid;
+      break;
+    }
+  }
+  // If scrolled to the very bottom, snap to last page
+  if (wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 12) {
+    found = frames.length - 1;
   }
 
-  const tag = document.createElement('span');
-  tag.className = 'page-tag';
-  tag.textContent = pg.label ? `${pageIdx + 1}쪽 (${pg.label})` : `${pageIdx + 1}쪽`;
-
-  frame.append(img, tag);
-  return frame;
+  if (found !== curPageIdx) {
+    curPageIdx = found;
+    updateFooterAndNote();
+    scheduleSaveLastPage(curPageIdx);
+  }
+  const gen = renderGen;
+  loadScrollPage(found, gen);
+  loadScrollPage(found + 1, gen);
+  loadScrollPage(found - 1, gen);
+  pruneScrollMemory(found);
 }
 
 async function renderPages() {
   if (!curBook) return;
+  const myGen = ++renderGen;
   revokeUrls();
   const stage = $('pageStage');
   stage.innerHTML = '';
   stage.className = `page-stage mode-${viewMode}`;
 
   if (viewMode === 'single') {
-    stage.append(await makePageFrame(curPageIdx));
+    const f = await makePageFrame(curPageIdx);
+    if (myGen !== renderGen) return;
+    stage.append(f);
+    $('stageWrap').scrollTop = 0;
   } else if (viewMode === 'double') {
-    stage.append(await makePageFrame(curPageIdx));
+    const f1 = await makePageFrame(curPageIdx);
+    if (myGen !== renderGen) return;
+    stage.append(f1);
     if (curPageIdx + 1 < curBook.pages.length) {
-      stage.append(await makePageFrame(curPageIdx + 1));
+      const f2 = await makePageFrame(curPageIdx + 1);
+      if (myGen !== renderGen) return;
+      stage.append(f2);
     }
+    $('stageWrap').scrollTop = 0;
   } else {
-    // Scroll window: render 7 pages around curPageIdx for smooth scrolling without RAM blowup
-    const lo = Math.max(0, curPageIdx - 2);
-    const hi = Math.min(curBook.pages.length - 1, curPageIdx + 5);
-    for (let i = lo; i <= hi; i++) {
-      stage.append(await makePageFrame(i));
+    // Full-book virtualized continuous scroll: all pages 1..N present with exact aspect placeholders
+    scrollBookId = curBook.id;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < curBook.pages.length; i++) {
+      frag.append(createPlaceholderFrame(i));
     }
+    stage.append(frag);
+
+    scrollObserver = new IntersectionObserver(
+      (entries) => {
+        if (myGen !== renderGen) return;
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const idx = Number(entry.target.dataset.pageIdx);
+            loadScrollPage(idx, myGen);
+          }
+        }
+      },
+      { root: $('stageWrap'), rootMargin: '1400px 0px' }
+    );
+    for (const child of stage.children) {
+      scrollObserver.observe(child);
+    }
+
+    scrollToScrollFrame(curPageIdx);
+    await Promise.all([
+      loadScrollPage(curPageIdx, myGen),
+      loadScrollPage(curPageIdx + 1, myGen),
+      loadScrollPage(curPageIdx - 1, myGen),
+    ]);
   }
 
-  $('stageWrap').scrollTop = 0;
   updateFooterAndNote();
   curBookState.lastPage = curPageIdx;
   await setState(db, `book:${curBook.id}`, curBookState);
@@ -277,6 +459,20 @@ function updateFooterAndNote() {
 async function goToPage(idx) {
   if (!curBook) return;
   const clamped = Math.max(0, Math.min(curBook.pages.length - 1, idx));
+  if (viewMode === 'scroll' && scrollBookId === curBook.id && $('pageStage').children.length === curBook.pages.length) {
+    curPageIdx = clamped;
+    scrollToScrollFrame(clamped);
+    const gen = renderGen;
+    await Promise.all([
+      loadScrollPage(clamped, gen),
+      loadScrollPage(clamped + 1, gen),
+      loadScrollPage(clamped - 1, gen),
+    ]);
+    pruneScrollMemory(clamped);
+    updateFooterAndNote();
+    scheduleSaveLastPage(clamped);
+    return;
+  }
   if (clamped === curPageIdx && $('pageStage').children.length > 0) return;
   curPageIdx = clamped;
   await renderPages();
@@ -308,7 +504,7 @@ async function handleImportZips(files) {
 
 function bindEvents() {
   $('btnHome').onclick = () => renderLibrary();
-  $('btnToggleToc').onclick = () => { $('tocSidebar').classList.toggle('collapsed'); if (zoomMode === 'fit' && curBook) renderPages(); };
+  $('btnToggleToc').onclick = () => { $('tocSidebar').classList.toggle('collapsed'); if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages(); };
   $('btnDark').onclick = async () => {
     const isDark = document.body.classList.toggle('dark');
     $('btnDark').textContent = isDark ? '라이트' : '다크';
@@ -373,6 +569,22 @@ function bindEvents() {
     await savePrefs();
     await renderPages();
   };
+  $('btnZoomFitHeight').onclick = async () => {
+    zoomMode = 'fit-height';
+    zoomPct = 100;
+    syncViewButtons();
+    await savePrefs();
+    await renderPages();
+  };
+
+  $('stageWrap').addEventListener('scroll', () => {
+    if (viewMode !== 'scroll' || !curBook) return;
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      syncScrollCurrentPage();
+    });
+  }, { passive: true });
 
   $('btnBookmark').onclick = async () => {
     if (!curBook) return;
@@ -385,11 +597,11 @@ function bindEvents() {
 
   $('btnToggleNote').onclick = () => {
     $('noteDrawer').hidden = !$('noteDrawer').hidden;
-    if (zoomMode === 'fit' && curBook) renderPages();
+    if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
     if (!$('noteDrawer').hidden) $('noteInput').focus();
   };
-  $('btnCloseNote').onclick = () => { $('noteDrawer').hidden = true; if (zoomMode === 'fit' && curBook) renderPages(); };
-  window.addEventListener('resize', () => { if (zoomMode === 'fit' && curBook) renderPages(); });
+  $('btnCloseNote').onclick = () => { $('noteDrawer').hidden = true; if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages(); };
+  window.addEventListener('resize', () => { if ((zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages(); });
 
   let noteSaveTimer = null;
   $('noteInput').oninput = () => {
@@ -441,6 +653,7 @@ function bindEvents() {
     else if (e.key === '+' || e.key === '=') { $('btnZoomIn').click(); }
     else if (e.key === '-') { $('btnZoomOut').click(); }
     else if (e.key === '0') { $('btnZoomFit').click(); }
+    else if (e.key === 'h' || e.key === 'H') { $('btnZoomFitHeight').click(); }
   });
 }
 

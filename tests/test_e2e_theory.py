@@ -69,14 +69,47 @@ def main():
             }""")
             result["checks"]["single_view"] = single_info
 
-            # Switch to 2-page spread view
+            # Test 세로맞춤 (fit-height) mode
+            page.locator("#btnZoomFitHeight").click()
+            page.wait_for_function("() => document.querySelector('#btnZoomFitHeight').classList.contains('active') && document.querySelector('.page-frame img')?.complete", timeout=10000)
+            fit_h_info = page.evaluate("""() => {
+                const wrap = document.getElementById('stageWrap');
+                const frame = document.querySelector('.page-frame');
+                return {
+                    wrapH: wrap.clientHeight,
+                    frameH: Math.round(frame.getBoundingClientRect().height),
+                    frameW: Math.round(frame.getBoundingClientRect().width),
+                };
+            }""")
+            result["checks"]["fit_height"] = fit_h_info
+
+            # Switch to continuous scroll mode and verify scrolling all the way to the very last page
+            page.locator('[data-view="scroll"]').click()
+            page.wait_for_function("() => document.querySelectorAll('.page-frame').length === 280", timeout=15000)
+            page.evaluate("""() => {
+                const wrap = document.getElementById('stageWrap');
+                wrap.scrollTop = wrap.scrollHeight;
+            }""")
+            page.wait_for_function("""() => {
+                const frames = document.querySelectorAll('.page-frame');
+                const last = frames[frames.length - 1];
+                const img = last && last.querySelector('img');
+                return img && img.complete && img.naturalWidth > 200 && document.getElementById('pageNumInput').value === '280';
+            }""", timeout=15000)
+            result["checks"]["scroll_last_page"] = {
+                "totalFrames": page.locator(".page-frame").count(),
+                "currentPage": page.locator("#pageNumInput").input_value(),
+                "loadedImages": page.locator(".page-frame img").count(),
+            }
+
+            # Return to double view & page 3 for persisted bookmark/note check
             page.locator('[data-view="double"]').click()
+            page.wait_for_function("() => document.querySelectorAll('.page-frame img').length >= 1", timeout=10000)
+            page.locator("#pageNumInput").fill("3")
+            page.locator("#pageNumInput").press("Enter")
             page.wait_for_function("() => document.querySelectorAll('.page-frame img').length === 2 && Array.from(document.querySelectorAll('.page-frame img')).every(i => i.complete && i.naturalWidth > 200)", timeout=15000)
             result["checks"]["double_view_count"] = page.locator(".page-frame img").count()
 
-            # Advance page, toggle bookmark, add note
-            page.locator("#btnNext").click()
-            page.wait_for_timeout(300)
             page.locator("#btnBookmark").click()
             page.locator("#btnToggleNote").click()
             page.locator("#noteInput").fill("핵심 공식 암기 테스트")
@@ -101,6 +134,10 @@ def main():
     assert len(console_errors) == 0, f"Console errors: {console_errors}"
     assert len(page_errors) == 0, f"Page errors: {page_errors}"
     assert len(result["checks"]["card_titles"]) == 4
+    assert result["checks"]["fit_height"]["frameH"] <= result["checks"]["fit_height"]["wrapH"]
+    assert result["checks"]["scroll_last_page"]["totalFrames"] == 280
+    assert result["checks"]["scroll_last_page"]["currentPage"] == "280"
+    assert result["checks"]["scroll_last_page"]["loadedImages"] <= 35
     assert result["checks"]["double_view_count"] == 2
     assert "북마크 1" in result["checks"]["persisted_meta"]
     assert "메모 1" in result["checks"]["persisted_meta"]

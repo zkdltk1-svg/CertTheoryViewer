@@ -157,9 +157,13 @@ body.dark .stage-wrap { background: #0b0f0e; }
 .page-stage.mode-scroll { flex-direction: column; align-items: center; gap: 16px; }
 .page-frame {
   position: relative; background: #fff; box-shadow: 0 4px 20px rgba(0,0,0,0.38);
-  border-radius: 4px; overflow: hidden; line-height: 0;
+  border-radius: 4px; overflow: hidden; line-height: 0; flex-shrink: 0;
 }
-.page-frame img { display: block; height: auto; user-select: none; }
+.page-frame img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
+.page-frame.placeholder {
+  background: linear-gradient(180deg, #f7f9f8, #eef2f0);
+}
+body.dark .page-frame.placeholder { background: #1d2623; }
 body.dark .page-frame img { filter: brightness(0.92) contrast(1.03); }
 .page-tag {
   position: absolute; bottom: 6px; right: 8px; background: rgba(0,0,0,0.58); color: #fff;

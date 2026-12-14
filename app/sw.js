@@ -1,4 +1,4 @@
-const CACHE = 'theory-viewer-cache-v1';
+const CACHE = 'theory-viewer-cache-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -22,7 +22,16 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  // Network-first so GitHub Pages updates appear immediately when online, with full offline cache fallback.
   e.respondWith(
-    caches.match(e.request).then((hit) => hit || fetch(e.request).catch(() => caches.match('./index.html')))
+    fetch(e.request)
+      .then((res) => {
+        if (res && res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(e.request).then((hit) => hit || caches.match('./index.html')))
   );
 });
