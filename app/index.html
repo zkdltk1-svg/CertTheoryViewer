@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>자격증 이론 뷰어</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="btnHome" class="icon-btn" title="서재로 돌아가기" hidden>← 서재</button>
+      <button id="btnToggleToc" class="icon-btn" title="목차 열기/닫기 (M)" hidden>☰ 목차</button>
+      <h1 id="topTitle" class="top-title">자격증 이론 뷰어</h1>
+    </div>
+    <div class="topbar-center" id="readerControls" hidden>
+      <div class="seg-group" role="group" aria-label="보기 모드">
+        <button class="seg-btn" data-view="single" title="1쪽 보기">1쪽</button>
+        <button class="seg-btn" data-view="double" title="2쪽 펼침 보기">2쪽</button>
+        <button class="seg-btn" data-view="scroll" title="세로 연속 스크롤">연속</button>
+      </div>
+      <div class="seg-group" role="group" aria-label="확대 축소">
+        <button id="btnZoomOut" class="seg-btn" title="축소 (-)">−</button>
+        <button id="btnZoomFit" class="seg-btn" title="폭 맞춤 (0)">맞춤</button>
+        <button id="btnZoomIn" class="seg-btn" title="확대 (+)">+</button>
+      </div>
+      <button id="btnBookmark" class="icon-btn" title="현재 쪽 북마크 (B)">☆ 북마크</button>
+      <button id="btnToggleNote" class="icon-btn" title="현재 쪽 메모">✎ 메모</button>
+    </div>
+    <div class="topbar-right">
+      <span id="statusBadge" class="status-badge" hidden></span>
+      <button id="btnDark" class="icon-btn" title="다크 모드 전환 (D)">다크</button>
+    </div>
+  </header>
+
+  <main id="libraryView" class="library-view">
+    <section class="hero-card">
+      <div>
+        <div class="hero-eyebrow">오프라인 로컬 이론 서재</div>
+        <h2 class="hero-heading">자격증 이론 교재 스캔본 뷰어</h2>
+        <p class="hero-desc">이론팩 ZIP을 가져오면 브라우저에 안전하게 저장되어 오프라인에서도 목차 이동, 1쪽·2쪽 보기, 북마크·메모를 바로 사용할 수 있습니다.</p>
+      </div>
+      <div class="hero-actions">
+        <button id="btnImport" class="primary-btn">이론팩 ZIP 가져오기</button>
+        <button id="btnExportState" class="ghost-btn">북마크·메모 백업</button>
+        <button id="btnImportState" class="ghost-btn">백업 복원</button>
+      </div>
+    </section>
+
+    <section class="filter-bar" id="certFilterBar"></section>
+
+    <section id="bookGrid" class="book-grid" aria-live="polite"></section>
+    <div id="emptyLibrary" class="empty-state" hidden>
+      <p>아직 등록된 이론 교재가 없습니다.</p>
+      <p class="muted">상단의 <strong>이론팩 ZIP 가져오기</strong> 버튼으로 <code>delivery/</code> 폴더의 ZIP 파일을 선택해 주세요.</p>
+    </div>
+  </main>
+
+  <section id="readerView" class="reader-view" hidden>
+    <aside id="tocSidebar" class="toc-sidebar">
+      <div class="sidebar-tabs">
+        <button class="stab active" data-stab="toc">목차</button>
+        <button class="stab" data-stab="bookmarks">북마크 <span id="bmCountBadge">0</span></button>
+      </div>
+      <div id="tocList" class="sidebar-list"></div>
+      <div id="bmList" class="sidebar-list" hidden></div>
+    </aside>
+
+    <div id="stageWrap" class="stage-wrap">
+      <div id="pageStage" class="page-stage"></div>
+    </div>
+
+    <aside id="noteDrawer" class="note-drawer" hidden>
+      <div class="note-header">
+        <strong id="notePageTitle">쪽 메모</strong>
+        <button id="btnCloseNote" class="icon-btn">✕</button>
+      </div>
+      <textarea id="noteInput" placeholder="이 페이지에 대한 핵심 요약이나 암기 포인트를 적어두세요. 자동으로 기기에 저장됩니다."></textarea>
+      <div class="note-footer">
+        <span id="noteSavedHint" class="muted">자동 저장</span>
+        <button id="btnClearNote" class="danger-link">메모 지우기</button>
+      </div>
+    </aside>
+  </section>
+
+  <footer id="readerFooter" class="reader-footer" hidden>
+    <button id="btnPrev" class="nav-btn" title="이전 쪽 (←)">← 이전</button>
+    <div class="page-slider-wrap">
+      <input id="pageSlider" type="range" min="1" max="1" value="1">
+      <div class="page-jump">
+        <input id="pageNumInput" type="number" min="1" max="1" value="1">
+        <span id="pageTotalLabel">/ 1</span>
+        <span id="chapterLabel" class="chapter-pill"></span>
+      </div>
+    </div>
+    <button id="btnNext" class="nav-btn" title="다음 쪽 (→)">다음 →</button>
+  </footer>
+
+  <div id="toast" class="toast" hidden></div>
+  <input id="fileInputZip" type="file" accept=".zip" multiple hidden>
+  <input id="fileInputState" type="file" accept=".json" hidden>
+
+  <script src="zip.js"></script>
+  <script src="storage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+# Scanned textbook sources, packaged theory ZIPs, and temporary QA artifacts
+input/
+delivery/
+work/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Archives, media, models, and secrets
+*.zip
+*.7z
+*.rar
+*.pdf
+*.onnx
+*.pt
+*.pth
+.env
+.env.*
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

@@ -1,0 +1,9 @@
+{
+  "name": "자격증 이론 뷰어",
+  "short_name": "이론 뷰어",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f6f5",
+  "theme_color": "#14533c",
+  "lang": "ko"
+}
