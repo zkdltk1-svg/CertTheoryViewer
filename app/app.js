@@ -175,6 +175,7 @@ async function renderLibrary() {
 }
 
 async function openBook(book) {
+  highlighter.reset();
   curBook = book;
   curBookState = await getState(db, `book:${book.id}`, defaultBookState());
   if (!curBookState.bookmarks) curBookState.bookmarks = {};
@@ -310,6 +311,7 @@ async function makePageFrame(pageIdx) {
   img.decoding = 'async';
 
   frame.prepend(img);
+  highlighter.mount(frame, pageIdx);
   return frame;
 }
 
@@ -333,6 +335,7 @@ async function loadScrollPage(pageIdx, gen) {
     img.decoding = 'async';
     frame.classList.remove('placeholder');
     frame.prepend(img);
+    highlighter.mount(frame, pageIdx);
   } finally {
     if (frame) delete frame.dataset.loading;
   }
@@ -344,6 +347,7 @@ function pruneScrollMemory(centerIdx) {
     if (Math.abs(idx - centerIdx) > keepRadius) {
       const img = entry.frame.querySelector('img');
       if (img) img.remove();
+      entry.frame.querySelector(".ink")?.remove();
       entry.frame.classList.add('placeholder');
       URL.revokeObjectURL(entry.url);
       loadedScrollMap.delete(idx);
@@ -417,6 +421,7 @@ function syncScrollCurrentPage() {
 }
 
 async function renderPages() {
+  highlighter.cancel();
   if (!curBook) return;
   const myGen = ++renderGen;
   revokeUrls();
@@ -689,12 +694,14 @@ function bindEvents() {
   let touchStartY = 0;
   let touchActive = false;
   $('stageWrap').addEventListener('touchstart', (e) => {
+    if (highlighter.blocksSwipe(e)) { touchActive = false; return; }
     if (e.touches.length !== 1 || viewMode === 'scroll') { touchActive = false; return; }
     touchStartX = e.touches[0].clientX;
     touchStartY = e.touches[0].clientY;
     touchActive = true;
   }, { passive: true });
   $('stageWrap').addEventListener('touchend', (e) => {
+    if (highlighter.blocksSwipe(e)) { touchActive = false; return; }
     if (!touchActive || !curBook || viewMode === 'scroll') return;
     touchActive = false;
     const wrap = $('stageWrap');

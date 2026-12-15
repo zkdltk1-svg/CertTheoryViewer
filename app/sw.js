@@ -1,4 +1,4 @@
-const CACHE = 'theory-viewer-cache-v3';
+const CACHE = 'theory-viewer-cache-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './zip.js',
   './storage.js',
   './app.js',
+  './highlighter.js',
   './manifest.webmanifest'
 ];
 

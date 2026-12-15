@@ -27,6 +27,7 @@
     </div>
 
     <div class="topbar-row topbar-controls" id="readerControls" hidden>
+      <button class="icon-btn" id="inkToggle" aria-expanded="false" aria-controls="inkBar">형광펜</button>
       <div class="seg-group" role="group" aria-label="보기 모드">
         <button class="seg-btn" data-view="single" title="1쪽 보기">1쪽</button>
         <button class="seg-btn" data-view="double" title="2쪽 펼침 보기">2쪽</button>
@@ -40,6 +41,18 @@
       </div>
     </div>
   </header>
+  <div id="inkBar" role="group" aria-label="형광펜 도구" hidden>
+    <button data-color="#ffe000" aria-label="노랑" aria-pressed="true"></button>
+    <button data-color="#59ed84" aria-label="초록"></button>
+    <button data-color="#ff76b1" aria-label="분홍"></button>
+    <button data-color="#5bcaff" aria-label="하늘색"></button>
+    <select id="inkWidth" aria-label="굵기"><option value="12">가늘게</option><option value="23" selected>보통</option><option value="36">굵게</option></select>
+    <button id="inkStraight" aria-pressed="true">직선 보정</button>
+    <button id="inkErase" aria-pressed="false">지우개</button>
+    <button id="inkUndo" disabled>실행 취소</button>
+    <button id="inkVisible">숨기기</button>
+    <button id="inkClose">완료</button>
+  </div>
 
   <main id="libraryView" class="library-view">
     <section class="hero-card">
@@ -116,5 +129,6 @@
   <script src="zip.js"></script>
   <script src="storage.js"></script>
   <script src="app.js"></script>
+  <script src="highlighter.js"></script>
 </body>
 </html>

@@ -350,3 +350,30 @@ body.dark .page-frame img { filter: brightness(0.92) contrast(1.03); }
   .hero-actions { width: 100%; }
   .hero-actions button { flex: 1 1 auto; }
 }
+
+body:not(.in-reader) #inkBar { display: none; }
+#inkBar {
+  flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  overflow-x: auto; background: var(--bg); border-bottom: 1px solid #8885;
+}
+#inkBar > * {
+  flex: none; height: 40px; border: 1px solid #8886; border-radius: 10px;
+  font: inherit; font-size: 14px; color: var(--text); background: var(--bg);
+  padding: 0 10px; cursor: pointer;
+}
+#inkBar button[data-color] { width: 40px; border-radius: 50%; }
+#inkBar [aria-pressed=true], #inkToggle[aria-expanded=true] {
+  outline: 2px solid currentColor; outline-offset: 1px;
+}
+#inkBar :disabled { opacity: .45; }
+.ink {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; mix-blend-mode: multiply; -webkit-touch-callout: none;
+  -webkit-user-select: none; user-select: none;
+}
+body.inking .ink { pointer-events: auto; cursor: crosshair; }
+body.ink-hidden .ink { visibility: hidden; }
+@media (max-width: 600px) {
+  #readerControls { justify-content: flex-start; overflow-x: auto; }
+  #readerControls > * { flex-shrink: 0; }
+}
