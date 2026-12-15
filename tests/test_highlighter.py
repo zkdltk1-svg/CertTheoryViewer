@@ -28,6 +28,13 @@ def test_highlighter():
             await txDone(tx);
             await openBook(book);
         }""", book)
+        expect(page.locator("#noteDrawer, #btnToggleNote")).to_have_count(0)
+        page.click("#btnFullscreen")
+        expect(page.locator("#btnFullscreen")).to_have_text("화면 복귀")
+        page.click("#btnFullscreen")
+        expect(page.locator("#btnFullscreen")).to_have_text("전체화면")
+        page.click("#btnBookmark")
+        page.wait_for_function("curBookState.bookmarks[0]?.bookmarked")
         page.click("#inkToggle")
         page.wait_for_timeout(400)
         svg = page.locator(".ink").first
@@ -67,6 +74,7 @@ def test_highlighter():
             await openBook(curBook);
         }""", backup)
         expect(line).to_have_attribute("points", points)
+        assert page.evaluate("curBookState.bookmarks[0].bookmarked")
         assert not errors, errors
         browser.close()
         server.shutdown()

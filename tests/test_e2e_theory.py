@@ -3,7 +3,7 @@ Isolated Playwright Chrome E2E verification for 자격증 이론 뷰어.
 - Serves app/ on ephemeral 127.0.0.1:0 in the same process.
 - Imports ALL 4 delivery ZIPs into a fresh isolated Chrome context (service_workers='block').
 - Verifies library cards, cert filtering, reader single/double/scroll modes, TOC jump,
-  bookmarks & page notes persistence across reload, dark mode, and zero JS/console errors.
+  bookmark persistence across reload, dark mode, and zero JS/console errors.
 """
 import functools
 import http.server
@@ -60,7 +60,7 @@ def main():
             result["checks"]["card_titles"] = page.locator(".book-title").all_text_contents()
             page.screenshot(path=str(WORK / "e2e_theory_library.png"), full_page=False)
 
-            # Open first book (e.g. 공조냉동 or 전기) and verify rendering, double view, bookmark, note
+            # Open first book (e.g. 공조냉동 or 전기) and verify rendering, double view, bookmark
             page.locator(".book-card .btn-open").first.click()
             page.wait_for_function("() => document.querySelectorAll('.page-frame img').length >= 1 && document.querySelector('.page-frame img').complete && document.querySelector('.page-frame img').naturalWidth > 200", timeout=15000)
             single_info = page.evaluate("""() => {
@@ -113,7 +113,7 @@ def main():
                 "loadedImages": page.locator(".page-frame img").count(),
             }
 
-            # Return to double view & page 3 for persisted bookmark/note check
+            # Return to double view & page 3 for persisted bookmark check
             page.locator('[data-view="double"]').click()
             page.wait_for_function("() => document.querySelectorAll('.page-frame img').length >= 1", timeout=10000)
             page.locator("#pageNumInput").fill("3")
@@ -122,13 +122,10 @@ def main():
             result["checks"]["double_view_count"] = page.locator(".page-frame img").count()
 
             page.locator("#btnBookmark").click()
-            page.locator("#btnToggleNote").click()
-            page.locator("#noteInput").fill("핵심 공식 암기 테스트")
             page.wait_for_timeout(500)
             page.screenshot(path=str(WORK / "e2e_theory_reader.png"), full_page=False)
 
-            # Close note drawer and verify responsive layout across iPad 12.9 & Galaxy Z Fold 7 viewports
-            page.locator("#btnCloseNote").click()
+            # Verify responsive layout across iPad 12.9 & Galaxy Z Fold 7 viewports
             page.wait_for_timeout(150)
             device_checks = {}
             for dev_name, vw, vh, vmode, zbtn in [
@@ -190,7 +187,6 @@ def main():
     assert result["checks"]["scroll_last_page"]["loadedImages"] <= 35
     assert result["checks"]["double_view_count"] == 2
     assert "북마크 1" in result["checks"]["persisted_meta"]
-    assert "메모 1" in result["checks"]["persisted_meta"]
     print("\nALL THEORY VIEWER E2E CHECKS PASSED!")
 
 

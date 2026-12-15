@@ -245,21 +245,6 @@ body.dark .page-frame img { filter: brightness(0.92) contrast(1.03); }
   font-size: 11px; padding: 2px 7px; border-radius: 999px; line-height: 1.4; pointer-events: none;
 }
 
-.note-drawer {
-  width: 310px; max-width: 88vw; background: var(--surface); border-left: 1px solid var(--border);
-  display: flex; flex-direction: column; padding: 12px; gap: 10px; z-index: 28;
-}
-.note-header { display: flex; justify-content: space-between; align-items: center; }
-.note-header .icon-btn {
-  background: var(--surface-2); color: var(--text); border-color: var(--border);
-  padding: 4px 10px; min-height: 34px;
-}
-.note-drawer textarea {
-  flex: 1; resize: none; border: 1px solid var(--border); border-radius: 10px;
-  padding: 10px; background: var(--bg); line-height: 1.55; font-size: 15px;
-}
-.note-footer { display: flex; justify-content: space-between; align-items: center; }
-.danger-link { background: none; border: none; color: var(--danger); cursor: pointer; font-size: 12.5px; padding: 6px 4px; }
 
 /* Footer */
 .reader-footer {
@@ -302,10 +287,6 @@ body.dark .page-frame img { filter: brightness(0.92) contrast(1.03); }
   .toc-sidebar {
     position: absolute; top: 0; bottom: 0; left: 0;
     box-shadow: 4px 0 24px rgba(0, 0, 0, 0.28);
-  }
-  .note-drawer {
-    position: absolute; top: 0; bottom: 0; right: 0;
-    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.28);
   }
   .stage-wrap { padding: 12px; }
   .icon-btn { min-height: 36px; padding: 6px 11px; }

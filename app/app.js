@@ -4,7 +4,7 @@ let db = null;
 let books = [];
 let certFilter = '전체';
 let curBook = null;
-let curBookState = null; // { lastPage, bookmarks: { [idx]: { note, bookmarked, updated } } }
+let curBookState = null; // { lastPage, bookmarks: { [idx]: { bookmarked, updated } } }
 let curPageIdx = 0;      // 0-based
 let viewMode = 'single'; // single | double | scroll
 let zoomMode = 'fit';    // fit | fit-height | custom
@@ -17,22 +17,8 @@ let loadedScrollMap = new Map(); // pageIdx -> { url, frame }
 let scrollBookId = null;
 let scrollRaf = 0;
 let savePageTimer = null;
-let noteSaveTimer = null;
-let notePageIdxDirty = null;
 let programmaticScrollTarget = null;
 let resizeTimer = null;
-
-async function flushPendingNoteSave() {
-  if (!curBook || !noteSaveTimer) return;
-  clearTimeout(noteSaveTimer);
-  noteSaveTimer = null;
-  const targetIdx = notePageIdxDirty !== null ? notePageIdxDirty : curPageIdx;
-  notePageIdxDirty = null;
-  const prev = curBookState.bookmarks[targetIdx] || { bookmarked: false, note: '' };
-  curBookState.bookmarks[targetIdx] = { ...prev, note: $('noteInput').value, updated: Date.now() };
-  await setState(db, `book:${curBook.id}`, curBookState);
-  $('noteSavedHint').textContent = '자동 저장됨';
-}
 
 function isOverlayLayout() {
   return window.innerWidth <= 1180;
@@ -40,14 +26,12 @@ function isOverlayLayout() {
 
 function syncDrawerBackdrop() {
   const tocOpen = !$('tocSidebar').classList.contains('collapsed');
-  const noteOpen = !$('noteDrawer').hidden;
   $('btnToggleToc').classList.toggle('active', tocOpen);
-  $('drawerBackdrop').hidden = !(isOverlayLayout() && (tocOpen || noteOpen));
+  $('drawerBackdrop').hidden = !(isOverlayLayout() && tocOpen);
 }
 
 function closeAllDrawers() {
   $('tocSidebar').classList.add('collapsed');
-  $('noteDrawer').hidden = true;
   syncDrawerBackdrop();
 }
 
@@ -145,7 +129,6 @@ async function renderLibrary() {
     const last = Math.min(b.pages.length - 1, st.lastPage || 0);
     const pct = b.pages.length > 1 ? Math.round(((last + 1) / b.pages.length) * 100) : 100;
     const bmCount = Object.values(st.bookmarks || {}).filter((x) => x.bookmarked).length;
-    const noteCount = Object.values(st.bookmarks || {}).filter((x) => (x.note || '').trim()).length;
 
     const card = document.createElement('article');
     card.className = 'book-card';
@@ -155,7 +138,7 @@ async function renderLibrary() {
       <div class="book-meta">
         <span>총 ${b.pages.length}쪽</span>
         <span>최근 ${last + 1}쪽 (${pct}%)</span>
-        <span>북마크 ${bmCount} · 메모 ${noteCount}</span>
+        <span>북마크 ${bmCount}</span>
       </div>
       <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
       <div class="book-actions">
@@ -193,7 +176,6 @@ async function openBook(book) {
   $('pageSlider').max = String(book.pages.length);
   $('pageNumInput').max = String(book.pages.length);
   $('pageTotalLabel').textContent = `/ ${book.pages.length}`;
-  // Default: TOC sidebar and note drawer always start closed
   closeAllDrawers();
 
   syncViewButtons();
@@ -231,18 +213,17 @@ function renderSidebar() {
   bmEl.innerHTML = '';
   const entries = Object.entries(curBookState.bookmarks || {})
     .map(([k, v]) => ({ idx: Number(k), ...v }))
-    .filter((x) => x.bookmarked || (x.note || '').trim())
+    .filter((x) => x.bookmarked)
     .sort((a, b) => a.idx - b.idx);
   $('bmCountBadge').textContent = String(entries.length);
 
   if (!entries.length) {
-    bmEl.innerHTML = '<p class="muted" style="padding:12px;">북마크나 메모가 있는 쪽이 없습니다.</p>';
+    bmEl.innerHTML = '<p class="muted" style="padding:12px;">북마크가 있는 쪽이 없습니다.</p>';
   } else {
     for (const it of entries) {
       const btn = document.createElement('button');
       btn.className = 'toc-item' + (it.idx === curPageIdx ? ' active' : '');
-      const preview = (it.note || '').trim().slice(0, 28);
-      btn.innerHTML = `<span>${it.bookmarked ? '★ ' : '✎ '}${it.idx + 1}쪽${preview ? ' · ' + preview : ''}</span>`;
+      btn.textContent = '★ ' + (it.idx + 1) + '쪽';
       btn.onclick = () => { if (isOverlayLayout()) closeAllDrawers(); goToPage(it.idx); };
       bmEl.append(btn);
     }
@@ -410,7 +391,7 @@ function syncScrollCurrentPage() {
 
   if (found !== curPageIdx) {
     curPageIdx = found;
-    updateFooterAndNote();
+    updateFooter();
     scheduleSaveLastPage(curPageIdx);
   }
   const gen = renderGen;
@@ -477,12 +458,12 @@ async function renderPages() {
     ]);
   }
 
-  updateFooterAndNote();
+  updateFooter();
   curBookState.lastPage = curPageIdx;
   await setState(db, `book:${curBook.id}`, curBookState);
 }
 
-function updateFooterAndNote() {
+function updateFooter() {
   if (!curBook) return;
   const total = curBook.pages.length;
   $('pageSlider').value = String(curPageIdx + 1);
@@ -500,11 +481,6 @@ function updateFooterAndNote() {
   const bmLbl = $('btnBookmark').querySelector('.btn-lbl');
   if (bmIco) bmIco.textContent = bm.bookmarked ? '★' : '☆';
   if (bmLbl) bmLbl.textContent = bm.bookmarked ? ' 북마크됨' : ' 북마크';
-  $('btnToggleNote').classList.toggle('active', !!(bm.note || '').trim());
-  $('notePageTitle').textContent = `${curPageIdx + 1}쪽 메모`;
-  if (document.activeElement !== $('noteInput') && !noteSaveTimer) {
-    $('noteInput').value = bm.note || '';
-  }
   renderSidebar();
 }
 
@@ -521,7 +497,7 @@ async function goToPage(idx) {
       loadScrollPage(clamped - 1, gen),
     ]);
     pruneScrollMemory(clamped);
-    updateFooterAndNote();
+    updateFooter();
     scheduleSaveLastPage(clamped);
     return;
   }
@@ -555,10 +531,24 @@ async function handleImportZips(files) {
 }
 
 function bindEvents() {
+  const fullscreen = $('btnFullscreen');
+  if (document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+    fullscreen.hidden = false;
+    document.addEventListener('fullscreenchange', () => {
+      fullscreen.textContent = document.fullscreenElement ? '화면 복귀' : '전체화면';
+    });
+    fullscreen.onclick = async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch {
+        showToast('전체화면을 열 수 없습니다. 홈 화면에 추가해 실행해 보세요.');
+      }
+    };
+  }
+
   $('btnHome').onclick = () => renderLibrary();
   $('btnToggleToc').onclick = () => {
-    const opening = $('tocSidebar').classList.contains('collapsed');
-    if (opening && isOverlayLayout()) $('noteDrawer').hidden = true;
     $('tocSidebar').classList.toggle('collapsed');
     syncDrawerBackdrop();
     if (!isOverlayLayout() && (zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
@@ -585,7 +575,7 @@ function bindEvents() {
     a.href = URL.createObjectURL(blob);
     a.download = `theory-viewer-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    showToast('북마크·메모 백업 파일을 내려받았습니다.');
+    showToast('북마크·형광펜 백업 파일을 내려받았습니다.');
   };
   $('btnImportState').onclick = () => $('fileInputState').click();
   $('fileInputState').onchange = async (e) => {
@@ -594,7 +584,7 @@ function bindEvents() {
     try {
       const payload = JSON.parse(await f.text());
       await importAllState(db, payload);
-      showToast('북마크·메모 백업을 복원했습니다.');
+      showToast('북마크·형광펜 백업을 복원했습니다.');
       await renderLibrary();
     } catch (err) {
       alert(`복원 실패: ${err.message}`);
@@ -652,26 +642,11 @@ function bindEvents() {
 
   $('btnBookmark').onclick = async () => {
     if (!curBook) return;
-    const prev = curBookState.bookmarks[curPageIdx] || { bookmarked: false, note: '' };
+    const prev = curBookState.bookmarks[curPageIdx] || { bookmarked: false };
     curBookState.bookmarks[curPageIdx] = { ...prev, bookmarked: !prev.bookmarked, updated: Date.now() };
     await setState(db, `book:${curBook.id}`, curBookState);
-    updateFooterAndNote();
+    updateFooter();
     showToast(curBookState.bookmarks[curPageIdx].bookmarked ? `${curPageIdx + 1}쪽 북마크 추가` : `${curPageIdx + 1}쪽 북마크 해제`, 1400);
-  };
-
-  $('btnToggleNote').onclick = () => {
-    const opening = $('noteDrawer').hidden;
-    if (opening && isOverlayLayout()) $('tocSidebar').classList.add('collapsed');
-    $('noteDrawer').hidden = !opening;
-    syncDrawerBackdrop();
-    if (!isOverlayLayout() && (zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
-    if (opening) $('noteInput').focus();
-  };
-  $('btnCloseNote').onclick = async () => {
-    await flushPendingNoteSave();
-    $('noteDrawer').hidden = true;
-    syncDrawerBackdrop();
-    if (!isOverlayLayout() && (zoomMode === 'fit' || zoomMode === 'fit-height') && curBook) renderPages();
   };
 
   // Automatically re-fit on Fold 7 fold/unfold, iPad rotation, or Split View resize
@@ -715,26 +690,6 @@ function bindEvents() {
       else goToPage(curPageIdx - step);
     }
   }, { passive: true });
-
-  $('noteInput').oninput = () => {
-    if (!curBook) return;
-    notePageIdxDirty = curPageIdx;
-    clearTimeout(noteSaveTimer);
-    $('noteSavedHint').textContent = '저장 중...';
-    noteSaveTimer = setTimeout(async () => {
-      await flushPendingNoteSave();
-      updateFooterAndNote();
-    }, 350);
-  };
-  $('noteInput').onblur = () => { flushPendingNoteSave(); };
-  $('btnClearNote').onclick = async () => {
-    if (!curBook) return;
-    const prev = curBookState.bookmarks[curPageIdx] || { bookmarked: false, note: '' };
-    curBookState.bookmarks[curPageIdx] = { ...prev, note: '', updated: Date.now() };
-    await setState(db, `book:${curBook.id}`, curBookState);
-    $('noteInput').value = '';
-    updateFooterAndNote();
-  };
 
   document.querySelectorAll('.stab').forEach((btn) => {
     btn.onclick = () => {
