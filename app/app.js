@@ -93,6 +93,7 @@ function currentTocEntry(book, pageIdx) {
 
 async function renderLibrary() {
   revokeUrls();
+  if (curBook) highlighter.cancel();
   curBook = null;
   document.body.classList.remove('in-reader');
   $('libraryView').hidden = false;

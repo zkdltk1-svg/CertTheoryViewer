@@ -88,6 +88,51 @@ def test_highlighter():
         expect(line).to_have_count(2)
         expect(line.last).to_have_attribute("stroke-opacity", "1")
         assert len(line.last.get_attribute("points").split()) >= 3
+        def touch(kind, ids, shift=0):
+            points = [dict(id=i, x=x+i*48+(shift if i == 2 else 0), y=y+60) for i in ids]
+            session.send("Input.dispatchTouchEvent", dict(type=kind, touchPoints=points))
+
+        # Simulate WebKit delivering Pencil touches after pointer cancellation.
+        svg.evaluate("""svg=>{
+          const {left,top}=svg.getBoundingClientRect();
+          const point=x=>({clientX:left+x,clientY:top+90});
+          const pointer=(type,x)=>svg.dispatchEvent(new PointerEvent(type,{
+            ...point(x),pointerType:'pen',pointerId:9,buttons:1,cancelable:true
+          }));
+          const touch=(type,x)=>{
+            const e=new Event(type,{cancelable:true,bubbles:true});
+            e.changedTouches=[{touchType:'direct',identifier:1,...point(400)},
+                              {touchType:'stylus',identifier:2,...point(x)}];
+            svg.dispatchEvent(e);
+          };
+          pointer('pointerdown',20);
+          touch('touchstart',20);
+          pointer('pointermove',40);
+          pointer('pointercancel',40);
+          touch('touchmove',80);
+          touch('touchend',100);
+        }""")
+        expect(line).to_have_count(3)
+        assert 78 < line.last.evaluate("el=>el.getBoundingClientRect().width") < 82
+        assert len(page.evaluate("exportAllState(db)")["state"]["book:demo"]["highlights"]["0"]) == 3
+
+        touch("touchStart", [1, 2])
+        touch("touchMove", [1, 2], 42)
+        touch("touchEnd", [])
+        touch("touchStart", [1, 2, 3])
+        touch("touchEnd", [])
+        touch("touchStart", [1, 2])
+        page.wait_for_timeout(450)
+        touch("touchEnd", [])
+        expect(line).to_have_count(3)
+
+        touch("touchStart", [1])
+        page.wait_for_timeout(450)
+        touch("touchStart", [1, 2])
+        page.wait_for_timeout(145)
+        touch("touchStart", [1, 2, 3])
+        touch("touchEnd", [])
+        expect(line).to_have_count(2)
         pen_backup = page.evaluate("exportAllState(db)")
         session.send("Input.dispatchTouchEvent", {"type":"touchStart","touchPoints":[dict(x=x+180,y=y)]})
         session.send("Input.dispatchTouchEvent", {"type":"touchMove","touchPoints":[dict(x=x,y=y-90)]})
@@ -101,6 +146,17 @@ def test_highlighter():
         expect(line).to_have_count(2)
         page.click("#inkPalm")
         expect(page.locator("#stageWrap")).to_have_css("touch-action", "auto")
+        touch("touchStart", [1, 2])
+        touch("touchMove", [1, 2], 45)
+        touch("touchEnd", [])
+        expect(line).to_have_count(2)
+        touch("touchStart", [1, 2])
+        touch("touchEnd", [])
+        expect(line).to_have_count(1)
+        page.click("#inkClose")
+        touch("touchStart", [1, 2])
+        touch("touchEnd", [])
+        expect(line).to_have_count(1)
         page.evaluate("""async data => {
             await importAllState(db, data);
             await openBook(curBook);

@@ -14,9 +14,11 @@ const highlighter = (() => {
   let erase = false;
   let straight = true;
 
+  const taps = new Map();
+
   function cancel() {
-    active?.line.remove();
-    active = null;
+    taps.clear();
+    if (active) finish();
   }
 
   function visible(show) {
@@ -93,6 +95,7 @@ const highlighter = (() => {
     edit(page, index, stroke, deleting);
   }
 
+  $('inkUndo').title = '교재 위에서 두 손가락으로 짧게 탭해도 실행 취소됩니다.';
   $('inkUndo').onclick = () => {
     visible(true);
     const action = history.pop();
@@ -131,9 +134,9 @@ const highlighter = (() => {
     line.points.appendItem(point);
   }
 
-  function finish(e, interrupted = false) {
-    if (active?.id !== e.pointerId) return;
-    if (!interrupted) sample(e);
+  function finish(e) {
+    if (!active) return;
+    if (e) sample(e);
     const { page, stroke } = active;
     const points = stroke.points;
     const [x, y] = points[0];
@@ -147,6 +150,48 @@ const highlighter = (() => {
     if (points.length === 1) points.push([x + 0.1, y]);
     active = null;
     change(page, curBookState.highlights?.[page]?.length || 0, stroke, false);
+  }
+
+  // WebKit may report the same tap through both event families. Consume both
+  // candidates together and leave normal scrolling and zooming to the browser.
+  function contact(source, phase, id, point, time) {
+    if (active || $('inkBar').hidden || document.body.classList.contains('ink-hidden')) {
+      taps.clear();
+      return;
+    }
+    let tap = taps.get(source);
+    if (phase === 'start') {
+      if (!tap || time - tap.start > 400) {
+        tap = { start: time, fingers: new Map(), invalid: false };
+        taps.set(source, tap);
+      }
+      if (time - tap.start > 210 || tap.fingers.size >= 2 || tap.fingers.has(id)) {
+        tap.invalid = true;
+        return;
+      }
+      tap.fingers.set(id, { x: point.clientX, y: point.clientY });
+    }
+    const origin = tap?.fingers.get(id);
+    if (!origin) return;
+    if (phase === 'cancel' || time - tap.start > 400 ||
+        Math.hypot(point.clientX - origin.x, point.clientY - origin.y) > 12) tap.invalid = true;
+    if (phase !== 'end' && phase !== 'cancel') return;
+    origin.up = true;
+    if ([...tap.fingers.values()].some(f => !f.up)) return;
+    taps.delete(source);
+    if (!tap.invalid && tap.fingers.size === 2) {
+      taps.clear();
+      $('inkUndo').click();
+    }
+  }
+
+  const stage = $('pageStage');
+  for (const [type, phase] of Object.entries({
+    pointerdown: 'start', pointermove: 'move', pointerup: 'end', pointercancel: 'cancel'
+  })) {
+    stage.addEventListener(type, e => {
+      if (e.pointerType === 'touch') contact('pointer', phase, e.pointerId, e, e.timeStamp);
+    });
   }
 
   function mount(frame, page) {
@@ -163,9 +208,25 @@ const highlighter = (() => {
     paint(svg, curBookState.highlights?.[page] || []);
     frame.append(svg);
 
+    function begin(e, id, stylus = null) {
+      taps.clear();
+      const color = palettes[tool][selected[tool]][0];
+      const width = tool === 'pen' ? [2, 3.5, 6][$('inkWidth').selectedIndex] : Number($('inkWidth').value);
+      const stroke = { tool, color, width, points: [] };
+      active = { id, stylus, svg, page, stroke, line: draw(svg, stroke) };
+      sample(e);
+    }
+
     svg.onpointerdown = e => {
-      if (active || e.pointerType === 'touch' || e.button !== 0) return;
+      if (e.pointerType === 'touch' || e.button !== 0) return;
       e.preventDefault();
+      taps.clear();
+      if (active?.svg === svg && active.id === null && e.pointerType === 'pen') {
+        active.id = e.pointerId;
+        sample(e);
+        return;
+      }
+      finish();
       if (erase) {
         // Enlarge the hit area of thin pen strokes without changing their appearance.
         const matrix = svg.getScreenCTM().inverse();
@@ -180,22 +241,49 @@ const highlighter = (() => {
         if (index >= 0) change(page, index, curBookState.highlights[page][index], true);
         return;
       }
-      svg.setPointerCapture(e.pointerId);
-      const color = palettes[tool][selected[tool]][0];
-      const width = tool === 'pen' ? [2, 3.5, 6][$('inkWidth').selectedIndex] : Number($('inkWidth').value);
-      const stroke = { tool, color, width, points: [] };
-      active = { id: e.pointerId, svg, page, stroke, line: draw(svg, stroke) };
-      sample(e);
+      begin(e, e.pointerId);
+      if (e.isTrusted && !svg.hasPointerCapture(e.pointerId)) svg.setPointerCapture(e.pointerId);
     };
     svg.onpointermove = e => {
-      if (active?.id !== e.pointerId) return;
+      if (!active && !erase && e.pointerType === 'pen' && (e.buttons & 1)) begin(e, e.pointerId);
+      if (active?.svg !== svg || active.id !== e.pointerId) return;
       for (const event of e.getCoalescedEvents?.() || []) sample(event);
       sample(e);
     };
-    svg.onpointerup = finish;
-    svg.onpointercancel = svg.onlostpointercapture = e => {
-      if (active?.id === e.pointerId) finish(e, true);
+    svg.onpointerup = e => {
+      if (active?.svg === svg && active.id === e.pointerId) finish(e);
     };
+    svg.onpointercancel = svg.onlostpointercapture = e => {
+      if (active?.svg !== svg || active.id !== e.pointerId) return;
+      if (active.stylus !== null) active.id = null;
+      else finish();
+    };
+
+    // A Pencil touch may outlive pointer capture. Keep the same stroke and
+    // history entry, using touch coordinates only if the pointer stream stops.
+    function touch(e) {
+      for (const t of e.changedTouches) {
+        if (t.touchType !== 'stylus') {
+          contact('touch', e.type.slice(5), t.identifier, t, e.timeStamp);
+          continue;
+        }
+        taps.clear();
+        if (erase) continue;
+        if (e.type === 'touchstart') {
+          if (!active) begin(t, null, t.identifier);
+          else if (active.svg === svg) active.stylus = t.identifier;
+        } else if (active?.svg === svg && active.stylus === t.identifier) {
+          if (e.type === 'touchmove') {
+            if (active.id === null) sample(t);
+          } else if (e.type === 'touchend') finish(t);
+          else if (active.id === null) finish();
+          else active.stylus = null;
+        }
+      }
+    }
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+      svg.addEventListener(type, touch, { passive: true });
+    }
   }
 
   // Safari exposes Pencil touches as stylus. Allow finger gestures when unlocked.
