@@ -75,6 +75,38 @@ def test_highlighter():
         }""", backup)
         expect(line).to_have_attribute("points", points)
         assert page.evaluate("curBookState.bookmarks[0].bookmarked")
+        page.click("#inkToggle")
+        page.click("#inkPen")
+        expect(page.locator("#inkPalm")).to_have_text("팜리젝션 ON")
+        expect(page.locator("#stageWrap")).to_have_css("touch-action", "none")
+        page.wait_for_timeout(400)
+        box = svg.bounding_box()
+        x, y = box["x"] + 100, box["y"] + 210
+        for event, dx in [("mousePressed", 0), ("mouseMoved", 80), ("mouseReleased", 160)]:
+            session.send("Input.dispatchMouseEvent", dict(type=event, x=x+dx, y=y,
+                         button="left", pointerType="pen", buttons=int(event != "mouseReleased")))
+        expect(line).to_have_count(2)
+        expect(line.last).to_have_attribute("stroke-opacity", "1")
+        assert len(line.last.get_attribute("points").split()) >= 3
+        pen_backup = page.evaluate("exportAllState(db)")
+        session.send("Input.dispatchTouchEvent", {"type":"touchStart","touchPoints":[dict(x=x+180,y=y)]})
+        session.send("Input.dispatchTouchEvent", {"type":"touchMove","touchPoints":[dict(x=x,y=y-90)]})
+        session.send("Input.dispatchTouchEvent", {"type":"touchEnd","touchPoints":[]})
+        assert page.evaluate("curPageIdx === 0 && $('stageWrap').scrollTop === 0")
+        expect(line).to_have_count(2)
+        page.click("#inkErase")
+        page.mouse.click(x+60, y+4)
+        expect(line).to_have_count(1)
+        page.click("#inkUndo")
+        expect(line).to_have_count(2)
+        page.click("#inkPalm")
+        expect(page.locator("#stageWrap")).to_have_css("touch-action", "auto")
+        page.evaluate("""async data => {
+            await importAllState(db, data);
+            await openBook(curBook);
+        }""", pen_backup)
+        expect(line.last).to_have_attribute("stroke-opacity", "1")
+        expect(line).to_have_count(2)
         assert not errors, errors
         browser.close()
         server.shutdown()

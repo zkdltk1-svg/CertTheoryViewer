@@ -358,3 +358,15 @@ body.ink-hidden .ink { visibility: hidden; }
   #readerControls { justify-content: flex-start; overflow-x: auto; }
   #readerControls > * { flex-shrink: 0; }
 }
+
+/* Block gestures on paper and margins only while the locked tool is visible. */
+body.in-reader.inking.palm-lock:not(.ink-hidden) #stageWrap {
+  touch-action: none; -webkit-touch-callout: none;
+  -webkit-user-select: none; user-select: none;
+}
+#inkBar button { white-space: nowrap; }
+@media (min-width: 740px) and (max-width: 980px) {
+  #inkBar { gap: 5px; padding-inline: 6px; }
+  #inkBar > * { padding-inline: 6px; font-size: 13px; }
+  #inkBar button[data-color] { width: 34px; height: 34px; }
+}

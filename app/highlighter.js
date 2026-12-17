@@ -3,7 +3,13 @@ const highlighter = (() => {
   const ns = 'http://www.w3.org/2000/svg';
   const colors = [...document.querySelectorAll('#inkBar [data-color]')];
   const history = [];
-  let color = colors[0].dataset.color;
+  const palettes = {
+    marker: colors.map(btn => [btn.dataset.color, btn.getAttribute('aria-label')]),
+    pen: [['#172033','검정'], ['#d92238','빨강'], ['#175bdd','파랑'], ['#057449','초록']]
+  };
+  const selected = { marker: 0, pen: 0 };
+  const palm = { marker: false, pen: true };
+  let tool = 'marker';
   let active = null;
   let erase = false;
   let straight = true;
@@ -27,22 +33,40 @@ const highlighter = (() => {
     if (open) visible(true);
   }
 
-  function select(next, deleting) {
-    visible(true);
-    color = next;
-    erase = deleting;
-    $('inkErase').setAttribute('aria-pressed', erase);
-    for (const btn of colors) btn.setAttribute('aria-pressed', !erase && btn.dataset.color === color);
+  function syncPalm() {
+    const locked = palm[tool];
+    $('inkPalm').textContent = '팜리젝션 ' + (locked ? 'ON' : 'OFF');
+    $('inkPalm').setAttribute('aria-pressed', locked);
+    document.body.classList.toggle('palm-lock', locked);
   }
 
-  for (const btn of colors) {
-    btn.style.background = btn.dataset.color;
-    btn.onclick = () => select(btn.dataset.color, false);
+  function select(next, deleting = false) {
+    visible(true);
+    tool = next;
+    erase = deleting;
+    $('inkErase').setAttribute('aria-pressed', erase);
+    $('inkPen').setAttribute('aria-pressed', !erase && tool === 'pen');
+    $('inkMarker').setAttribute('aria-pressed', !erase && tool === 'marker');
+    $('inkStraight').hidden = tool === 'pen';
+    colors.forEach((btn, i) => {
+      const [color, label] = palettes[tool][i];
+      btn.style.background = btn.dataset.color = color;
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('aria-pressed', !erase && selected[tool] === i);
+    });
+    syncPalm();
   }
+
+  colors.forEach((btn, i) => {
+    btn.onclick = () => { selected[tool] = i; select(tool); };
+  });
   $('inkToggle').onclick = () => toggle($('inkBar').hidden);
   $('inkClose').onclick = () => toggle(false);
   $('inkVisible').onclick = () => visible(document.body.classList.contains('ink-hidden'));
-  $('inkErase').onclick = () => select(color, !erase);
+  $('inkPen').onclick = () => select('pen');
+  $('inkMarker').onclick = () => select('marker');
+  $('inkErase').onclick = () => select(tool, !erase);
+  $('inkPalm').onclick = () => { palm[tool] = !palm[tool]; syncPalm(); };
   $('inkStraight').onclick = () => {
     straight = !straight;
     $('inkStraight').setAttribute('aria-pressed', straight);
@@ -51,7 +75,7 @@ const highlighter = (() => {
   function save() {
     $('inkUndo').disabled = !history.length;
     setState(db, 'book:' + curBook.id, curBookState)
-      .catch(() => showToast('형광펜 저장 실패 · 기기 저장 공간을 확인하세요.'));
+      .catch(() => showToast('필기 저장 실패 · 기기 저장 공간을 확인하세요.'));
   }
 
   function edit(page, index, stroke, deleting) {
@@ -75,12 +99,13 @@ const highlighter = (() => {
     if (!action) return;
     const { page, index, stroke, deleting } = action;
     edit(page, index, stroke, !deleting);
-    showToast((page + 1) + '쪽 형광펜 작업 취소');
+    showToast((page + 1) + '쪽 필기 작업 취소');
   };
 
   function draw(svg, stroke) {
     const line = document.createElementNS(ns, 'polyline');
     line.setAttribute('stroke', stroke.color);
+    if (stroke.tool === 'pen') line.setAttribute('stroke-opacity', '1');
     line.setAttribute('stroke-width', stroke.width);
     line.setAttribute('points', stroke.points.join(' '));
     svg.append(line);
@@ -100,18 +125,21 @@ const highlighter = (() => {
     const points = stroke.points;
     if (points.length && points.at(-1)[0] === x && points.at(-1)[1] === y) return;
     points.push([x, y]);
-    line.setAttribute('points', points.join(' '));
+    const point = svg.createSVGPoint();
+    point.x = x;
+    point.y = y;
+    line.points.appendItem(point);
   }
 
-  function finish(e) {
+  function finish(e, interrupted = false) {
     if (active?.id !== e.pointerId) return;
-    sample(e);
+    if (!interrupted) sample(e);
     const { page, stroke } = active;
     const points = stroke.points;
     const [x, y] = points[0];
     const [end, bottom] = points.at(-1);
     // Only straighten long, nearly horizontal strokes within one line of text.
-    if (straight && Math.abs(end - x) >= 80 &&
+    if (stroke.tool !== 'pen' && straight && Math.abs(end - x) >= 80 &&
         points.every(p => Math.abs(p[1] - y) <= stroke.width * 0.6)) {
       const mid = Math.round((y + bottom) / 2);
       stroke.points = [[x, mid], [end, mid]];
@@ -139,27 +167,40 @@ const highlighter = (() => {
       if (active || e.pointerType === 'touch' || e.button !== 0) return;
       e.preventDefault();
       if (erase) {
-        const index = [...svg.children].indexOf(e.target);
+        // Enlarge the hit area of thin pen strokes without changing their appearance.
+        const matrix = svg.getScreenCTM().inverse();
+        const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix);
+        const index = [...svg.children].findLastIndex(line => {
+          const width = Number(line.getAttribute('stroke-width'));
+          line.style.strokeWidth = Math.max(width, 16 * matrix.a);
+          const hit = line.isPointInStroke(point);
+          line.style.removeProperty('stroke-width');
+          return hit;
+        });
         if (index >= 0) change(page, index, curBookState.highlights[page][index], true);
         return;
       }
       svg.setPointerCapture(e.pointerId);
-      const stroke = { color, width: Number($('inkWidth').value), points: [] };
+      const color = palettes[tool][selected[tool]][0];
+      const width = tool === 'pen' ? [2, 3.5, 6][$('inkWidth').selectedIndex] : Number($('inkWidth').value);
+      const stroke = { tool, color, width, points: [] };
       active = { id: e.pointerId, svg, page, stroke, line: draw(svg, stroke) };
       sample(e);
     };
     svg.onpointermove = e => {
-      if (active?.id === e.pointerId) sample(e);
+      if (active?.id !== e.pointerId) return;
+      for (const event of e.getCoalescedEvents?.() || []) sample(event);
+      sample(e);
     };
     svg.onpointerup = finish;
     svg.onpointercancel = svg.onlostpointercapture = e => {
-      if (active?.id === e.pointerId) cancel();
+      if (active?.id === e.pointerId) finish(e, true);
     };
   }
 
-  // Safari exposes Pencil touches as stylus. Leave finger panning and pinch native.
+  // Safari exposes Pencil touches as stylus. Allow finger gestures when unlocked.
   function blocksSwipe(e) {
-    return !$('inkBar').hidden && !document.body.classList.contains('ink-hidden') && (active !== null ||
+    return !$('inkBar').hidden && !document.body.classList.contains('ink-hidden') && (palm[tool] || active !== null ||
       Array.from(e.changedTouches).some(t => t.touchType === 'stylus'));
   }
   $('pageStage').addEventListener('touchstart', e => {
@@ -169,7 +210,7 @@ const highlighter = (() => {
   function reset() {
     toggle(false);
     visible(true);
-    select(color, false);
+    select('marker');
     history.length = 0;
     $('inkUndo').disabled = true;
   }

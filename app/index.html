@@ -27,7 +27,7 @@
     </div>
 
     <div class="topbar-row topbar-controls" id="readerControls" hidden>
-      <button class="icon-btn" id="inkToggle" aria-expanded="false" aria-controls="inkBar">형광펜</button>
+      <button class="icon-btn" id="inkToggle" aria-expanded="false" aria-controls="inkBar">필기·형광펜</button>
       <div class="seg-group" role="group" aria-label="보기 모드">
         <button class="seg-btn" data-view="single" title="1쪽 보기">1쪽</button>
         <button class="seg-btn" data-view="double" title="2쪽 펼침 보기">2쪽</button>
@@ -41,14 +41,17 @@
       </div>
     </div>
   </header>
-  <div id="inkBar" role="group" aria-label="형광펜 도구" hidden>
+  <div id="inkBar" role="group" aria-label="필기 도구" hidden>
+    <button id="inkPen" aria-pressed="false">펜</button>
+    <button id="inkMarker" aria-pressed="true">형광펜</button>
+    <button id="inkErase" aria-pressed="false">지우개</button>
+    <button id="inkPalm" aria-pressed="false">팜리젝션 OFF</button>
     <button data-color="#ffe000" aria-label="노랑" aria-pressed="true"></button>
     <button data-color="#59ed84" aria-label="초록"></button>
     <button data-color="#ff76b1" aria-label="분홍"></button>
     <button data-color="#5bcaff" aria-label="하늘색"></button>
     <select id="inkWidth" aria-label="굵기"><option value="12">가늘게</option><option value="23" selected>보통</option><option value="36">굵게</option></select>
     <button id="inkStraight" aria-pressed="true">직선 보정</button>
-    <button id="inkErase" aria-pressed="false">지우개</button>
     <button id="inkUndo" disabled>실행 취소</button>
     <button id="inkVisible">숨기기</button>
     <button id="inkClose">완료</button>
@@ -59,11 +62,11 @@
       <div>
         <div class="hero-eyebrow">오프라인 로컬 이론 서재</div>
         <h2 class="hero-heading">자격증 이론 교재 스캔본 뷰어</h2>
-        <p class="hero-desc">이론팩 ZIP을 가져오면 브라우저에 안전하게 저장되어 오프라인에서도 목차 이동, 1쪽·2쪽·연속 보기, 북마크·형광펜을 바로 사용할 수 있습니다.</p>
+        <p class="hero-desc">이론팩 ZIP을 가져오면 브라우저에 안전하게 저장되어 오프라인에서도 목차 이동, 1쪽·2쪽·연속 보기, 북마크·필기·형광펜을 바로 사용할 수 있습니다.</p>
       </div>
       <div class="hero-actions">
         <button id="btnImport" class="primary-btn">이론팩 ZIP 가져오기</button>
-        <button id="btnExportState" class="ghost-btn">북마크·형광펜 백업</button>
+        <button id="btnExportState" class="ghost-btn">북마크·필기·형광펜 백업</button>
         <button id="btnImportState" class="ghost-btn">백업 복원</button>
       </div>
     </section>

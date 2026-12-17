@@ -575,7 +575,7 @@ function bindEvents() {
     a.href = URL.createObjectURL(blob);
     a.download = `theory-viewer-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    showToast('북마크·형광펜 백업 파일을 내려받았습니다.');
+    showToast('북마크·필기·형광펜 백업 파일을 내려받았습니다.');
   };
   $('btnImportState').onclick = () => $('fileInputState').click();
   $('fileInputState').onchange = async (e) => {
@@ -584,7 +584,7 @@ function bindEvents() {
     try {
       const payload = JSON.parse(await f.text());
       await importAllState(db, payload);
-      showToast('북마크·형광펜 백업을 복원했습니다.');
+      showToast('북마크·필기·형광펜 백업을 복원했습니다.');
       await renderLibrary();
     } catch (err) {
       alert(`복원 실패: ${err.message}`);
