@@ -92,6 +92,9 @@ function currentTocEntry(book, pageIdx) {
 }
 
 async function renderLibrary() {
+  renderGen++;
+  pdfReader.close();
+  $('pageStage').replaceChildren();
   revokeUrls();
   if (curBook) highlighter.cancel();
   curBook = null;
@@ -135,7 +138,7 @@ async function renderLibrary() {
     card.className = 'book-card';
     card.innerHTML = `
       <span class="book-badge">${b.certificate || '이론'} · ${b.preset === 'phone-scan' ? '보정판' : '원본판'}</span>
-      <h3 class="book-title">${b.title}</h3>
+      <h3 class="book-title"></h3>
       <div class="book-meta">
         <span>총 ${b.pages.length}쪽</span>
         <span>최근 ${last + 1}쪽 (${pct}%)</span>
@@ -147,9 +150,15 @@ async function renderLibrary() {
         <button class="btn-del" title="교재 삭제">삭제</button>
       </div>
     `;
-    card.querySelector('.btn-open').onclick = () => openBook(b);
+    card.querySelector('.book-title').textContent = b.title;
+    card.querySelector('.btn-open').onclick = async () => {
+      grid.inert = true;
+      try { await openBook(b); }
+      catch (err) { alert(err.message); await renderLibrary(); }
+      finally { grid.inert = false; }
+    };
     card.querySelector('.btn-del').onclick = async () => {
-      if (!confirm(`"${b.title}" 교재를 서재에서 삭제할까요?\n(원본 ZIP 파일은 삭제되지 않습니다.)`)) return;
+      if (!confirm(`"${b.title}" 교재를 서재에서 삭제할까요?\n(원본 파일은 삭제되지 않습니다.)`)) return;
       await deleteBook(db, b);
       showToast('교재를 삭제했습니다.');
       renderLibrary();
@@ -160,6 +169,13 @@ async function renderLibrary() {
 
 async function openBook(book) {
   highlighter.reset();
+  const pdf = book.preset === 'pdf';
+  if (pdf) await pdfReader.open(db, book);
+  $('pdfTab').hidden = !pdf;
+  $('query').value = '';
+  $('searchHits').replaceChildren();
+  $('searchStatus').textContent = '문자 정보가 있는 PDF에서 검색할 수 있습니다.';
+  document.querySelector('[data-stab="toc"]').click();
   curBook = book;
   curBookState = await getState(db, `book:${book.id}`, defaultBookState());
   if (!curBookState.bookmarks) curBookState.bookmarks = {};
@@ -204,7 +220,8 @@ function renderSidebar() {
     for (const item of curBook.toc) {
       const btn = document.createElement('button');
       btn.className = `toc-item level-${item.level || 1}` + (activeToc === item ? ' active' : '');
-      btn.innerHTML = `<span>${item.title}</span><span class="toc-pg">${item.page}쪽</span>`;
+      btn.innerHTML = `<span></span><span class="toc-pg">${item.page}쪽</span>`;
+      btn.firstElementChild.textContent = item.title;
       btn.onclick = () => { if (isOverlayLayout()) closeAllDrawers(); goToPage(item.page - 1); };
       tocEl.append(btn);
     }
@@ -278,53 +295,48 @@ function createPlaceholderFrame(pageIdx) {
   return frame;
 }
 
+async function fillFrame(frame, index, gen, scroll) {
+  const book = curBook;
+  const valid = () => gen === renderGen && book === curBook &&
+    (!scroll || book.preset !== 'pdf' || Math.abs(index - curPageIdx) <= 4 ||
+      frame.getBoundingClientRect().bottom >= 0 && frame.getBoundingClientRect().top <= innerHeight);
+  try {
+    const blob = book.preset === 'pdf'
+      ? await pdfReader.render(index, parseFloat(frame.style.width), valid)
+      : await getPageBlob(db, book.id, book.pages[index].file);
+    if (!blob || !valid()) return;
+    const url = URL.createObjectURL(blob);
+    if (scroll) loadedScrollMap.set(index, { url, frame });
+    else activeUrls.push(url);
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = book.title + ' ' + (index + 1) + '쪽';
+    img.decoding = 'async';
+    frame.classList.remove('placeholder');
+    frame.prepend(img);
+    highlighter.mount(frame, index);
+  } catch (err) {
+    if (valid()) showToast((index + 1) + '쪽을 표시하지 못했습니다. ' + err.message);
+  }
+}
+
 async function makePageFrame(pageIdx) {
-  const pg = curBook.pages[pageIdx];
-  const blob = await getPageBlob(db, curBook.id, pg.file);
-  const url = URL.createObjectURL(blob);
-  activeUrls.push(url);
-
   const frame = createPlaceholderFrame(pageIdx);
-  frame.classList.remove('placeholder');
-
-  const img = document.createElement('img');
-  img.src = url;
-  img.alt = `${curBook.title} ${pageIdx + 1}쪽`;
-  img.decoding = 'async';
-
-  frame.prepend(img);
-  highlighter.mount(frame, pageIdx);
+  await fillFrame(frame, pageIdx, renderGen, false);
   return frame;
 }
 
 async function loadScrollPage(pageIdx, gen) {
-  if (!curBook || gen !== renderGen || viewMode !== 'scroll') return;
-  if (pageIdx < 0 || pageIdx >= curBook.pages.length) return;
-  if (loadedScrollMap.has(pageIdx)) return;
-
+  if (!curBook || gen !== renderGen || viewMode !== 'scroll' || loadedScrollMap.has(pageIdx)) return;
   const frame = $('pageStage').children[pageIdx];
-  if (!frame || frame.dataset.loading === '1') return;
+  if (!frame || frame.dataset.loading) return;
   frame.dataset.loading = '1';
-  try {
-    const pg = curBook.pages[pageIdx];
-    const blob = await getPageBlob(db, curBook.id, pg.file);
-    if (!blob || gen !== renderGen || viewMode !== 'scroll') return;
-    const url = URL.createObjectURL(blob);
-    loadedScrollMap.set(pageIdx, { url, frame });
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = `${curBook.title} ${pageIdx + 1}쪽`;
-    img.decoding = 'async';
-    frame.classList.remove('placeholder');
-    frame.prepend(img);
-    highlighter.mount(frame, pageIdx);
-  } finally {
-    if (frame) delete frame.dataset.loading;
-  }
+  try { await fillFrame(frame, pageIdx, gen, true); }
+  finally { delete frame.dataset.loading; }
 }
 
 function pruneScrollMemory(centerIdx) {
-  const keepRadius = 14;
+  const keepRadius = curBook?.preset === 'pdf' ? 4 : 14;
   for (const [idx, entry] of loadedScrollMap.entries()) {
     if (Math.abs(idx - centerIdx) > keepRadius) {
       const img = entry.frame.querySelector('img');
@@ -459,6 +471,7 @@ async function renderPages() {
     ]);
   }
 
+  if (myGen !== renderGen || !curBook) return;
   updateFooter();
   curBookState.lastPage = curPageIdx;
   await setState(db, `book:${curBook.id}`, curBookState);
@@ -497,6 +510,7 @@ async function goToPage(idx) {
       loadScrollPage(clamped + 1, gen),
       loadScrollPage(clamped - 1, gen),
     ]);
+    if (gen !== renderGen || !curBook) return;
     pruneScrollMemory(clamped);
     updateFooter();
     scheduleSaveLastPage(clamped);
@@ -507,14 +521,22 @@ async function goToPage(idx) {
   await renderPages();
 }
 
-async function handleImportZips(files) {
+async function handleImportBooks(files) {
   if (!files || !files.length) return;
   const badge = $('statusBadge');
   badge.hidden = false;
+  $('btnImport').disabled = true;
   let imported = 0;
   try {
     for (const f of files) {
       badge.textContent = `읽는 중: ${f.name}`;
+      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+        await pdfReader.importFile(db, f, (n, total) => {
+          badge.textContent = 'PDF 확인 중 · ' + n + '/' + total + '쪽';
+        });
+        imported++;
+        continue;
+      }
       const { book, entries } = await readTheoryZip(f);
       await saveBookPackage(db, book, entries, (done, total) => {
         badge.textContent = `저장 중 (${done}/${total}쪽): ${book.title}`;
@@ -522,12 +544,13 @@ async function handleImportZips(files) {
       imported++;
     }
     showToast(`이론 교재 ${imported}권 가져오기 완료`);
-    await renderLibrary();
   } catch (err) {
     alert(`가져오기 실패: ${err.message}`);
   } finally {
     badge.hidden = true;
+    $('btnImport').disabled = false;
     $('fileInputZip').value = '';
+    if (imported) { certFilter = '전체'; await renderLibrary(); }
   }
 }
 
@@ -567,7 +590,7 @@ function bindEvents() {
   };
 
   $('btnImport').onclick = () => $('fileInputZip').click();
-  $('fileInputZip').onchange = (e) => handleImportZips([...e.target.files]);
+  $('fileInputZip').onchange = (e) => handleImportBooks([...e.target.files]);
 
   $('btnExportState').onclick = async () => {
     const payload = await exportAllState(db);
@@ -698,9 +721,29 @@ function bindEvents() {
       btn.classList.add('active');
       const isToc = btn.dataset.stab === 'toc';
       $('tocList').hidden = !isToc;
-      $('bmList').hidden = isToc;
+      $('bmList').hidden = btn.dataset.stab !== 'bookmarks';
+      $('pdfSearch').hidden = btn.dataset.stab !== 'search';
     };
   });
+
+  $('searchForm').onsubmit = async e => {
+    e.preventDefault();
+    const hits = $('searchHits'), status = $('searchStatus');
+    if (!$('query').value.trim()) return;
+    hits.replaceChildren();
+    status.textContent = '검색 중…';
+    try {
+      await pdfReader.search($('query').value, (n, total, hit, count) => {
+        status.textContent = n === total ? count + '개 쪽에서 찾음' : n + '/' + total + '쪽 검색 중';
+        if (!hit) return;
+        const btn = document.createElement('button');
+        btn.className = 'toc-item';
+        btn.textContent = n + '쪽';
+        btn.onclick = () => { if (isOverlayLayout()) closeAllDrawers(); goToPage(n - 1); };
+        hits.append(btn);
+      });
+    } catch { status.textContent = '본문을 검색할 수 없습니다.'; }
+  };
 
   $('btnPrev').onclick = () => goToPage(curPageIdx - (viewMode === 'double' ? 2 : 1));
   $('btnNext').onclick = () => goToPage(curPageIdx + (viewMode === 'double' ? 2 : 1));

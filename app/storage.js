@@ -71,6 +71,12 @@ async function getPageBlob(db, bookId, file) {
 }
 
 async function deleteBook(db, book) {
+  if (book.preset === 'pdf') {
+    const tx = db.transaction(['books','pages'], 'readwrite');
+    tx.objectStore('pages').delete(book.id + '/original.pdf');
+    tx.objectStore('books').delete(book.id);
+    return txDone(tx);
+  }
   // Delete pages in batches then book metadata
   const batchSize = 60;
   for (let i = 0; i < book.pages.length; i += batchSize) {

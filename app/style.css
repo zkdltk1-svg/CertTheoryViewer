@@ -370,3 +370,8 @@ body.in-reader.inking.palm-lock:not(.ink-hidden) #stageWrap {
   #inkBar > * { padding-inline: 6px; font-size: 13px; }
   #inkBar button[data-color] { width: 34px; height: 34px; }
 }
+#searchForm { display:flex; gap:6px; padding:6px; }
+#searchForm input { min-width:0; flex:1; padding:9px; border:1px solid var(--border); background:var(--bg); border-radius:8px; }
+#searchForm button { color:white; background:var(--accent); border:0; border-radius:8px; padding:0 12px; }
+#searchStatus { padding:6px; color:var(--muted); }
+#searchHits button { width:100%; }
