@@ -1,12 +1,12 @@
-const CACHE = 'theory-viewer-cache-v8';
+const CACHE = 'theory-viewer-cache-v9';
 const ASSETS = [
   './',
   './index.html',
-  './style.css',
-  './zip.js',
-  './storage.js',
-  './app.js',
-  './pdf-reader.js',
+  './style.css?v=9',
+  './zip.js?v=9',
+  './storage.js?v=9',
+  './app.js?v=9',
+  './pdf-reader.js?v=9',
   ...[
   "./pdfjs/cmaps/78-EUC-H.bcmap",
   "./pdfjs/cmaps/78-EUC-V.bcmap",
@@ -197,12 +197,12 @@ const ASSETS = [
   "./pdfjs/wasm/openjpeg_nowasm_fallback.js",
   "./pdfjs/wasm/qcms_bg.wasm"
 ],
-  './highlighter.js',
+  './highlighter.js?v=9',
   './manifest.webmanifest'
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map(path => new Request(new URL(path, self.registration.scope), {cache: 'reload'})))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -214,20 +214,15 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return;
-  if (e.request.url.startsWith(self.registration.scope + 'pdfjs/')) {
-    e.respondWith(caches.open(CACHE).then(async c => (await c.match(e.request)) || fetch(e.request)));
+  // Revalidate the entry page even if the HTTP cache still holds the old UI.
+  // Offline links with query strings use this release's cached entry page.
+  if (e.request.mode === 'navigate') {
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).catch(async () => {
+      const cache = await caches.open(CACHE);
+      return cache.match('./index.html');
+    }));
     return;
   }
-  // Network-first so GitHub Pages updates appear immediately when online, with full offline cache fallback.
-  e.respondWith(
-    fetch(e.request)
-      .then((res) => {
-        if (res && res.ok) {
-          const clone = res.clone();
-          caches.open(CACHE).then((c) => c.put(e.request, clone)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(() => caches.match(e.request).then((hit) => hit || caches.match('./index.html')))
-  );
+  e.respondWith(caches.open(CACHE).then(async cache =>
+    (await cache.match(e.request)) || fetch(e.request)));
 });

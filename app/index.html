@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>자격증 이론 뷰어</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <header class="topbar" id="topbar">
@@ -65,7 +65,7 @@
         <p class="hero-desc">PDF 또는 이론팩 ZIP을 가져오면 브라우저에 안전하게 저장되어 오프라인에서도 목차 이동, 1쪽·2쪽·연속 보기, 북마크·필기·형광펜을 바로 사용할 수 있습니다.</p>
       </div>
       <div class="hero-actions">
-        <button id="btnImport" class="primary-btn">PDF·ZIP 가져오기</button>
+        <button id="btnImport" class="primary-btn">PDF 또는 ZIP 가져오기</button>
         <button id="btnExportState" class="ghost-btn">북마크·필기·형광펜 백업</button>
         <button id="btnImportState" class="ghost-btn">백업 복원</button>
       </div>
@@ -76,7 +76,7 @@
     <section id="bookGrid" class="book-grid" aria-live="polite"></section>
     <div id="emptyLibrary" class="empty-state" hidden>
       <p>아직 등록된 이론 교재가 없습니다.</p>
-      <p class="muted">상단의 <strong>PDF·ZIP 가져오기</strong> 버튼으로 PDF 또는 이론팩 ZIP 파일을 선택해 주세요.</p>
+      <p class="muted">상단의 <strong>PDF 또는 ZIP 가져오기</strong> 버튼으로 PDF 또는 이론팩 ZIP 파일을 선택해 주세요.</p>
     </div>
   </main>
 
@@ -124,10 +124,10 @@
   <input id="fileInputZip" type="file" accept=".zip,.pdf,application/pdf,application/zip" multiple hidden>
   <input id="fileInputState" type="file" accept=".json" hidden>
 
-  <script src="zip.js"></script>
-  <script src="storage.js"></script>
-  <script src="pdf-reader.js"></script>
-  <script src="app.js"></script>
-  <script src="highlighter.js"></script>
+  <script src="zip.js?v=9"></script>
+  <script src="storage.js?v=9"></script>
+  <script src="pdf-reader.js?v=9"></script>
+  <script src="app.js?v=9"></script>
+  <script src="highlighter.js?v=9"></script>
 </body>
 </html>

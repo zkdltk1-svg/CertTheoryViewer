@@ -530,12 +530,18 @@ async function handleImportBooks(files) {
   try {
     for (const f of files) {
       badge.textContent = `읽는 중: ${f.name}`;
-      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      // iPad file providers may supply an empty or incorrect MIME type.
+      const header = await f.slice(0, 1024).text();
+      const zip = header.startsWith('PK\x03\x04');
+      if (!zip && header.includes('%PDF-')) {
         await pdfReader.importFile(db, f, (n, total) => {
           badge.textContent = 'PDF 확인 중 · ' + n + '/' + total + '쪽';
         });
         imported++;
         continue;
+      }
+      if (!zip) {
+        throw new Error(f.name + ' · PDF 또는 이론팩 ZIP 형식을 확인할 수 없습니다.');
       }
       const { book, entries } = await readTheoryZip(f);
       await saveBookPackage(db, book, entries, (done, total) => {
@@ -773,6 +779,6 @@ function bindEvents() {
   bindEvents();
   await renderLibrary();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
 })();

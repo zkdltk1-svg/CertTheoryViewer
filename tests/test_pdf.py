@@ -12,6 +12,16 @@ from playwright.sync_api import sync_playwright, expect
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    # Simulate a stale ZIP-only script alongside the new entry page.
+    def do_GET(self):
+        if self.path == "/app.js":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
+            self.end_headers()
+            self.wfile.write(b"throw Error('stale ZIP-only importer');")
+            return
+        super().do_GET()
+
     def log_message(self, *args):
         pass
 
@@ -27,7 +37,7 @@ def test_pdf():
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.on("dialog", lambda d: (print(d.message), d.accept()))
         page.on("console", lambda msg: print(msg.text) if msg.type in ("error","warning") else None)
-        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        page.goto(f"http://127.0.0.1:{server.server_port}/?update=9")
         page.wait_for_function("!!db")
         doc = fitz.open()
         for n in range(1, 21):
@@ -90,9 +100,10 @@ def test_pdf():
                        pages=[dict(file='page.png', w=1000, h=800)])))
             z.writestr('page.png', pixels.tobytes("png"))
         package = dict(name="sample.zip",mimeType="application/zip",buffer=archive.getvalue())
-        page.set_input_files("#fileInputZip", [package, pdf])
+        mislabeled = dict(pdf, name="전기기기.wm", mimeType="application/zip")
+        page.set_input_files("#fileInputZip", [package, mislabeled])
         expect(page.locator(".book-title")).to_have_count(2)
-        page.locator(".book-card").filter(has_text="교재 <test>").locator('.btn-open').click()
+        page.locator(".book-card").filter(has_text="전기기기.wm").locator('.btn-open').click()
         page.wait_for_function("curBook?.preset==='pdf'")
         page.evaluate("goToPage(1)")
         expect(page.locator(".ink polyline")).to_have_count(1)
