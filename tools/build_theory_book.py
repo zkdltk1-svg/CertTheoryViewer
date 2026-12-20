@@ -87,6 +87,100 @@ def find_spiral_gutter(rgb: np.ndarray) -> tuple[int, int]:
     return max(int(w * 0.40), gx0 - 3), min(int(w * 0.60), gx1 + 3)
 
 
+def detect_and_strip_edge_spiral(rgb: np.ndarray) -> tuple[np.ndarray, str, int]:
+    """
+    Detect periodic spiral rings + punch holes along the LEFT or RIGHT edge of a single portrait page,
+    and cleanly crop off ONLY the spiral side without touching opposite-edge tabs (e.g. DAY index tabs)
+    or body text.
+    """
+    h, w = rgb.shape[:2]
+    gray = _to_gray_u8(rgb)
+    y0, y1 = int(h * 0.04), int(h * 0.96)
+    band_g = gray[y0:y1, :]
+    bh = band_g.shape[0]
+    n_seg = 20
+    seg_h = max(8, bh // n_seg)
+
+    def analyze_edge(sub: np.ndarray, from_right: bool) -> tuple[float, int]:
+        if from_right:
+            sub = sub[:, ::-1]
+        sw = sub.shape[1]
+        v_diff = np.abs(np.diff(sub.astype(np.int16), axis=0, prepend=sub[:1, :].astype(np.int16)))
+        is_hole_or_ring = (sub < 105) | (v_diff > 32)
+
+        seg_hits = np.zeros((n_seg, sw), dtype=np.float32)
+        hole_hits = np.zeros((n_seg, sw), dtype=np.float32)
+        for s in range(n_seg):
+            sy0 = s * seg_h
+            sy1 = min(bh, (s + 1) * seg_h)
+            seg_hits[s] = (is_hole_or_ring[sy0:sy1, :].mean(axis=0) > 0.08).astype(np.float32)
+            hole_hits[s] = ((sub[sy0:sy1, :] < 95).mean(axis=0) > 0.05).astype(np.float32)
+        seg_cov = seg_hits.mean(axis=0)
+        hole_cov = hole_hits.mean(axis=0)
+
+        dark_col = (sub < 130).astype(np.float32)
+        step_y = max(1, bh // 240)
+        ds = dark_col[::step_y, :]
+        transitions = (np.abs(np.diff(ds, axis=0)) > 0.5).sum(axis=0)
+
+        spiral_mask = (seg_cov >= 0.55) & (transitions >= 16)
+        peak_lim = max(12, int(w * 0.105))
+        score = float((seg_cov[:peak_lim] * np.minimum(transitions[:peak_lim], 50) * (hole_cov[:peak_lim] + 0.2)).max())
+
+        if not spiral_mask[:peak_lim].any():
+            return score, 0
+
+        hole_zone = (hole_cov >= 0.35) & (transitions >= 12)
+        combined = hole_zone | spiral_mask
+        # Punch holes always sit inside the outer 10.5% of width; body text/checkboxes start beyond ~11.5%
+        idxs = np.where(combined[: int(w * 0.105)])[0]
+        if len(idxs) == 0:
+            return score, 0
+
+        # Bridge the white paper gap (~3-4.5% of width) between the outer wire and the inner punch holes
+        max_gap = max(24, int(w * 0.055))
+        inner_col = int(idxs[0])
+        for c in idxs[1:]:
+            if int(c) - inner_col <= max_gap:
+                inner_col = int(c)
+            else:
+                break
+
+        cut = inner_col + 6
+        for _ in range(16):
+            if cut < sw - 1 and (hole_cov[cut] > 0.16 or seg_cov[cut] > 0.28):
+                cut += 1
+            else:
+                break
+        return score, min(cut + 6, int(w * 0.112))
+
+    sw = int(w * 0.13)
+    l_score, l_cut = analyze_edge(band_g[:, :sw], from_right=False)
+    r_score, r_cut = analyze_edge(band_g[:, w - sw :], from_right=True)
+
+    if l_score >= 8.0 and l_score > r_score * 1.4 and l_cut >= int(w * 0.03):
+        return rgb[:, l_cut:], "L", l_cut
+    if r_score >= 8.0 and r_score > l_score * 1.4 and r_cut >= int(w * 0.03):
+        return rgb[:, : w - r_cut], "R", r_cut
+    return rgb, "none", 0
+
+
+def is_full_color_or_cover(rgb: np.ndarray) -> bool:
+    """Detect full-bleed colored divider/cover pages (e.g. yellow DAY dividers, blue Unit covers)."""
+    h, w = rgb.shape[:2]
+    mid = rgb[int(h * 0.08) : int(h * 0.92), int(w * 0.08) : int(w * 0.92)].astype(np.float32)
+    chroma = float((mid.max(axis=2) - mid.min(axis=2)).mean())
+    lum = float(mid.mean())
+    return chroma > 24.0 or lum < 185.0
+
+
+def enhance_color_page_gentle(rgb: np.ndarray) -> np.ndarray:
+    """Color-faithful subtle clarity polish for full-bleed colored covers & dividers."""
+    arr = rgb.astype(np.float32)
+    blur = np.array(Image.fromarray(rgb).filter(ImageFilter.GaussianBlur(radius=0.9)), dtype=np.float32)
+    return np.clip(arr + 0.12 * (arr - blur), 0.0, 255.0).astype(np.uint8)
+
+
 def is_blank_page(rgb: np.ndarray) -> bool:
     h, w = rgb.shape[:2]
     gray = _to_gray_u8(rgb)
@@ -469,13 +563,20 @@ def _process_one_file(args):
 
     results = []
     for side, half in halves:
-        if preset == "phone-scan" and is_blank_page(half):
+        if preset == "phone-scan" and len(halves) > 1 and is_blank_page(half):
             continue
         mesh_info = {"applied": False, "reason": "clean", "max_deg": 0.0, "knots": []}
         if preset == "phone-scan":
-            clean_b = strip_outer_dark_borders(half, side)
-            rect, mesh_info = rectify_nonlinear_mesh(clean_b, is_cover=(fi == 0))
-            enh = enhance_fg_bg_separated(rect)
+            sp_side = side
+            work_img = half
+            if len(halves) == 1:
+                work_img, edge_sp, _ = detect_and_strip_edge_spiral(work_img)
+                if edge_sp != "none":
+                    sp_side = edge_sp
+            clean_b = strip_outer_dark_borders(work_img, sp_side)
+            full_color = is_full_color_or_cover(clean_b)
+            rect, mesh_info = rectify_nonlinear_mesh(clean_b, is_cover=(fi == 0 or full_color))
+            enh = enhance_color_page_gentle(rect) if full_color else enhance_fg_bg_separated(rect)
             proc = place_on_uniform_canvas(enh, target_w=max_width)
             anom = _check_page_anomalies(proc)
         else:

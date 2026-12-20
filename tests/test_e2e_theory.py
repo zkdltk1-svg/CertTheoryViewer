@@ -1,7 +1,7 @@
 """
 Isolated Playwright Chrome E2E verification for 자격증 이론 뷰어.
 - Serves app/ on ephemeral 127.0.0.1:0 in the same process.
-- Imports ALL 4 delivery ZIPs into a fresh isolated Chrome context (service_workers='block').
+- Imports all delivery ZIPs into a fresh isolated Chrome context (service_workers='block').
 - Verifies library cards, cert filtering, reader single/double/scroll modes, TOC jump,
   bookmark persistence across reload, dark mode, and zero JS/console errors.
 """
@@ -27,7 +27,8 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 def main():
     zips = sorted(DELIVERY.glob("*.zip"))
-    assert len(zips) == 4, f"Expected 4 ZIPs, found {len(zips)}"
+    assert len(zips) >= 4, f"Expected at least 4 ZIPs, found {len(zips)}"
+    n_zips = len(zips)
 
     handler = functools.partial(QuietHandler, directory=str(APP_DIR))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -50,18 +51,19 @@ def main():
             page.goto(url, wait_until="domcontentloaded")
             t0 = time.time()
 
-            # Import all 4 ZIPs at once via file chooser
+            # Import all ZIPs at once via file chooser
             with page.expect_file_chooser() as chooser:
                 page.locator("#btnImport").click()
             chooser.value.set_files([str(z) for z in zips])
 
-            page.wait_for_function("() => document.querySelectorAll('.book-card').length === 4", timeout=90000)
+            page.wait_for_function(f"() => document.querySelectorAll('.book-card').length === {n_zips}", timeout=120000)
             result["checks"]["import_seconds"] = round(time.time() - t0, 2)
             result["checks"]["card_titles"] = page.locator(".book-title").all_text_contents()
             page.screenshot(path=str(WORK / "e2e_theory_library.png"), full_page=False)
 
-            # Open first book (e.g. 공조냉동 or 전기) and verify rendering, double view, bookmark
-            page.locator(".book-card .btn-open").first.click()
+            # Pick 전기기사 (280p) specifically so page-count assertions stay deterministic regardless of extra books
+            elec_card = page.locator(".book-card", has_text="전기기사")
+            elec_card.locator(".btn-open").click()
             page.wait_for_function("() => document.querySelectorAll('.page-frame img').length >= 1 && document.querySelector('.page-frame img').complete && document.querySelector('.page-frame img').naturalWidth > 200", timeout=15000)
             single_info = page.evaluate("""() => {
                 const imgs = Array.from(document.querySelectorAll('.page-frame img'));
@@ -159,8 +161,8 @@ def main():
             # Restore viewport and return to library
             page.set_viewport_size({"width": 1366, "height": 860})
             page.locator("#btnHome").click()
-            page.wait_for_function("() => document.querySelectorAll('.book-card').length === 4", timeout=10000)
-            first_meta = page.locator(".book-card .book-meta").first.text_content()
+            page.wait_for_function(f"() => document.querySelectorAll('.book-card').length === {n_zips}", timeout=10000)
+            first_meta = page.locator(".book-card", has_text="전기기사").locator(".book-meta").text_content()
             result["checks"]["persisted_meta"] = first_meta
 
             browser.close()
@@ -174,7 +176,7 @@ def main():
 
     assert len(console_errors) == 0, f"Console errors: {console_errors}"
     assert len(page_errors) == 0, f"Page errors: {page_errors}"
-    assert len(result["checks"]["card_titles"]) == 4
+    assert len(result["checks"]["card_titles"]) == n_zips
     assert result["checks"]["toc_collapsed_default"] is True
     for dev_name, m in result["checks"]["devices"].items():
         assert m["docScrollW"] <= m["innerW"], f"{dev_name} doc overflow: {m}"
